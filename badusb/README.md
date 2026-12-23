@@ -1,0 +1,122 @@
+# ZeroFlip BadUSB
+
+Turn the Raspberry Pi Zero 2 W's USB port into a keyboard that types out a
+script, the way the Flipper Zero's BadUSB app does. The Pi emulates a USB HID
+keyboard with the Linux USB gadget subsystem (`dwc2` + `libcomposite`), so no
+extra hardware is needed — just the USB data port.
+
+Payloads are written in a **DuckyScript**-style language and played with a small
+Python interpreter.
+
+## Authorized use only
+
+Keystroke injection types into whatever machine the Pi is plugged into, as if
+someone were at the keyboard. Use it only to automate, or to test, computers you
+own or have explicit, written permission to test. Many uses are illegal without
+authorization. You are responsible for staying within the law where you are.
+
+ZeroFlip never types on its own: the gadget setup only makes the keyboard device
+exist. Keystrokes are sent only when you deliberately run `zeroflip_badusb.py`
+against a payload.
+
+## Hardware
+
+- Raspberry Pi Zero 2 W (any Pi with an OTG-capable USB port works).
+- Connect the Pi's **USB data port** (the inner micro-USB, marked `USB`, not the
+  one marked `PWR`) to the target machine. That cable also powers the Pi.
+
+## One-time setup
+
+1. Enable USB device mode. The easiest way is from the ZeroFlip menu:
+   **BadUSB → Enable USB gadget mode in boot config**. Because the launcher runs
+   as root, it appends the overlay (backing the config up first) and offers to
+   reboot.
+
+   To do it by hand instead, add these lines to the end of
+   `/boot/firmware/config.txt` (older images: `/boot/config.txt`) and reboot:
+
+   ```
+   [all]
+   dtoverlay=dwc2,dr_mode=peripheral
+   ```
+
+   The `[all]` section matters: a `dtoverlay` line under a model-specific filter
+   such as `[cm5]` or `[pi4]` is ignored on other boards (a Pi Zero 2 W included).
+   `dr_mode=peripheral` forces device mode so the controller always appears;
+   `dr_mode=otg` can also work but depends on OTG detection. After a reboot,
+   `ls /sys/class/udc` should list a controller (e.g. `3f980000.usb`).
+
+2. Create the keyboard gadget (menu: **Set up USB keyboard gadget**), or:
+
+   ```bash
+   sudo ./setup_gadget.sh
+   ```
+
+   This creates `/dev/hidg0`. To make it come up at every boot, install the
+   provided systemd unit (edit the paths in it first):
+
+   ```bash
+   sudo cp zeroflip-badusb-gadget.service /etc/systemd/system/
+   sudo systemctl enable --now zeroflip-badusb-gadget.service
+   ```
+
+   Remove the gadget with `sudo ./teardown_gadget.sh`.
+
+## Playing a payload
+
+```bash
+# See what a payload would do, without any device (works on any machine):
+./zeroflip_badusb.py --dry-run payloads/demo_hello.txt
+
+# Type it for real into the connected host:
+sudo ./zeroflip_badusb.py payloads/demo_hello.txt
+```
+
+Options:
+
+| Flag | Meaning |
+| --- | --- |
+| `-n`, `--dry-run` | Print the keystrokes instead of sending them. |
+| `-d`, `--device` | HID gadget device (default `/dev/hidg0`). |
+| `-l`, `--layout` | Keyboard layout (default `us`). |
+| `--start-delay` | Seconds to wait before typing (default `1.0`), so the host can enumerate the keyboard. |
+
+## DuckyScript commands
+
+| Command | Meaning |
+| --- | --- |
+| `REM <text>` | Comment. |
+| `DELAY <ms>` | Wait this many milliseconds. |
+| `DEFAULT_DELAY <ms>` | Wait this long before every following command. |
+| `STRING <text>` | Type the text literally. |
+| `STRINGLN <text>` | Type the text, then press Enter. |
+| `REPEAT <n>` | Repeat the previous command `n` more times. |
+| `ENTER`, `TAB`, `ESC`, `UP`, `F5`, … | Tap a named key. |
+| `GUI r`, `CTRL ALT DELETE`, `CTRL c` | Tap a modifier + key combo. |
+
+`GUI` is the Windows / Command / Super key. See
+[`keymaps/us.py`](keymaps/us.py) for every named key and character.
+
+## Layout
+
+```
+badusb/
+  zeroflip_badusb.py   player CLI (compile a payload, send it to the device)
+  duckyscript.py       payload -> HID events compiler (pure Python, testable)
+  hid.py               HID report builder + device writer
+  keymaps/us.py        US keyboard layout (chars, named keys, modifiers)
+  setup_gadget.sh      create the USB HID keyboard gadget (run as root)
+  teardown_gadget.sh   remove the gadget
+  zeroflip-badusb-gadget.service   systemd unit to set it up at boot
+  payloads/            example payloads
+  tests/               unit tests for the compiler (no device needed)
+```
+
+## Tests
+
+The compiler is tested without any hardware:
+
+```bash
+cd badusb
+python3 -m unittest discover -s tests -v
+```

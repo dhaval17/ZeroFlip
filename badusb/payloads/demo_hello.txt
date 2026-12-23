@@ -1,0 +1,8 @@
+REM ZeroFlip BadUSB demo payload.
+REM Types a short greeting wherever the cursor happens to be. Harmless:
+REM open a text editor on the target first, then play this.
+DEFAULT_DELAY 20
+STRING Hello from ZeroFlip!
+ENTER
+STRING This line was typed by a Raspberry Pi pretending to be a USB keyboard.
+ENTER

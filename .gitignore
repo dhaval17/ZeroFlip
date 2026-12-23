@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# Build output
+build/
+dist/
+*.o
+*.so
+*.bin
+*.elf
+*.map
+
+# Device captures and local data (may hold personal keys or card dumps)
+captures/
+*.local.*
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store

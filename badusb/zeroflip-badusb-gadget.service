@@ -1,0 +1,22 @@
+# systemd unit to bring up the ZeroFlip HID keyboard gadget at boot.
+#
+# Edit ExecStart/ExecStop to match where you cloned ZeroFlip, then:
+#   sudo cp zeroflip-badusb-gadget.service /etc/systemd/system/
+#   sudo systemctl enable --now zeroflip-badusb-gadget.service
+#
+# This only creates the keyboard device. It never types anything on its own;
+# payloads are played deliberately with zeroflip_badusb.py.
+
+[Unit]
+Description=ZeroFlip BadUSB HID keyboard gadget
+After=sys-kernel-config.mount
+Requires=sys-kernel-config.mount
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/home/pi/ZeroFlip/badusb/setup_gadget.sh
+ExecStop=/home/pi/ZeroFlip/badusb/teardown_gadget.sh
+
+[Install]
+WantedBy=multi-user.target
