@@ -1,0 +1,8 @@
+REM Portable demo of the MOD command: selects all and copies, using the
+REM target's own modifier - Ctrl on Linux and Windows, Command on macOS.
+REM Harmless: it only touches the clipboard of the focused window.
+REM Focus a text editor with some text in it before running this.
+DEFAULT_DELAY 50
+MOD a
+DELAY 300
+MOD c

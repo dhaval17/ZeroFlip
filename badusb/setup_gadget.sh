@@ -59,7 +59,12 @@ ln -s functions/hid.usb0 configs/c.1/
 udc="${UDC:-}"
 for _ in $(seq 1 20); do
   if [[ -z "$udc" ]]; then
-    udc="$(ls /sys/class/udc 2>/dev/null | head -n1)"
+    # Pipe-free on purpose: `ls ... | head -n1` can report failure under
+    # `set -o pipefail`, because head exits first and ls then hits EPIPE.
+    udcs=(/sys/class/udc/*)
+    if [[ -e ${udcs[0]} ]]; then
+      udc="$(basename "${udcs[0]}")"
+    fi
   fi
   if [[ -n "$udc" ]]; then break; fi
   sleep 0.5

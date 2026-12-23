@@ -16,6 +16,15 @@ Supported commands (a practical subset of DuckyScript):
     REPEAT <n>                  repeat the previous command n more times
     <KEY> [KEY...]              tap a key or a modifier+key combo, e.g.
                                 ENTER / GUI r / CTRL ALT DELETE
+
+Portable commands, which need a target OS profile (see targets/) and expand
+differently per OS so one payload can run on Linux, Windows and macOS:
+
+    MOD <key>                   the target's primary modifier plus key, e.g.
+                                MOD c -> CTRL c on Linux/Windows, GUI c on macOS
+    TERMINAL                    open a terminal and wait for it to be ready
+    LAUNCHER <text>             open the OS launcher / run box, type the text
+                                and press ENTER
 """
 
 
@@ -28,6 +37,22 @@ def _int(arg, lineno):
         return int(arg.strip())
     except ValueError:
         raise DuckyError("line %d: expected a number, got %r" % (lineno, arg))
+
+
+def _require_target(target, cmd, lineno):
+    if target is None:
+        raise DuckyError(
+            "line %d: %s needs a target OS; choose one with --target "
+            "(see targets/)" % (lineno, cmd)
+        )
+    return target
+
+
+def _no_recursion(expanding, cmd, lineno):
+    if expanding:
+        raise DuckyError(
+            "line %d: %s cannot be used inside a target profile" % (lineno, cmd)
+        )
 
 
 def _string_events(text, keymap):
@@ -62,8 +87,16 @@ def _combo_events(tokens, keymap, lineno):
     return [("tap", mod, keys)]
 
 
-def compile_script(text, keymap):
-    """Compile payload text into a list of events using the given keymap."""
+def compile_script(text, keymap, target=None):
+    """Compile payload text into events, for the given keymap and target OS.
+
+    target is a profile module from targets/, or None. Payloads that use the
+    portable commands (MOD, TERMINAL, LAUNCHER) require one.
+    """
+    return _compile(text, keymap, target, expanding=False)
+
+
+def _compile(text, keymap, target, expanding):
     events = []
     default_delay = 0
     prev = None  # events of the previous command, for REPEAT
@@ -98,6 +131,25 @@ def compile_script(text, keymap):
             line_events = _string_events(arg, keymap)
         elif up == "STRINGLN":
             line_events = _string_events(arg, keymap)
+            line_events.append(("tap", 0, [keymap.NAMED["ENTER"]]))
+        elif up == "MOD":
+            prof = _require_target(target, up, lineno)
+            line_events = _combo_events(
+                [prof.PRIMARY_MOD] + arg.split(), keymap, lineno
+            )
+        elif up == "TERMINAL":
+            prof = _require_target(target, up, lineno)
+            _no_recursion(expanding, up, lineno)
+            line_events = _compile(
+                "\n".join(prof.TERMINAL), keymap, target, expanding=True
+            )
+        elif up == "LAUNCHER":
+            prof = _require_target(target, up, lineno)
+            _no_recursion(expanding, up, lineno)
+            line_events = _compile(
+                "\n".join(prof.LAUNCHER), keymap, target, expanding=True
+            )
+            line_events += _string_events(arg, keymap)
             line_events.append(("tap", 0, [keymap.NAMED["ENTER"]]))
         else:
             line_events = _combo_events(line.split(), keymap, lineno)

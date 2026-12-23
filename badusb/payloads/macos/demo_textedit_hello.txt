@@ -1,0 +1,13 @@
+REM macOS demo: open TextEdit from Spotlight and type a message.
+REM Harmless - it types into a new, unsaved document.
+REM Only run this against a computer you own or are authorized to test.
+REM TextEdit may open a file-picker on launch; dismiss it with ESC first.
+DEFAULT_DELAY 20
+LAUNCHER TextEdit
+DELAY 2500
+ESC
+DELAY 500
+STRING Hello from ZeroFlip!
+ENTER
+STRING Typed by a Raspberry Pi Zero 2 W pretending to be a USB keyboard.
+ENTER

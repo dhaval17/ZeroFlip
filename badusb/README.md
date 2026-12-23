@@ -78,7 +78,42 @@ Options:
 | `-n`, `--dry-run` | Print the keystrokes instead of sending them. |
 | `-d`, `--device` | HID gadget device (default `/dev/hidg0`). |
 | `-l`, `--layout` | Keyboard layout (default `us`). |
+| `-t`, `--target` | Target OS profile: `linux`, `windows` or `macos`. |
+| `--list-targets` | List the available target profiles and exit. |
 | `--start-delay` | Seconds to wait before typing (default `1.0`), so the host can enumerate the keyboard. |
+
+## Target machines: Linux, Windows and macOS
+
+Keyboard injection is not quite the same on every OS: macOS uses Command where
+Linux and Windows use Ctrl, and each opens a launcher or terminal its own way.
+ZeroFlip handles that with **target profiles** in [`targets/`](targets/), so you
+pick the machine you are testing instead of rewriting payloads:
+
+    BadUSB > Target OS      ->  linux | windows | macos
+
+The choice is remembered in `/var/lib/zeroflip/badusb-target` and is shown in
+the menu and in **Gadget status**. On the command line it is `--target`:
+
+```bash
+./zeroflip_badusb.py --list-targets
+./zeroflip_badusb.py -n -t macos payloads/any/demo_terminal_hello.txt
+```
+
+A profile defines the OS's primary modifier and how to open its launcher and a
+terminal. They are short, editable files — if your desktop opens a terminal
+differently (KDE and XFCE differ from GNOME), edit `TERMINAL` in
+[`targets/linux.py`](targets/linux.py) rather than changing payloads.
+
+### Portable payloads
+
+Payloads live under `payloads/`:
+
+| Folder | Runs on |
+| --- | --- |
+| `any/` | all targets, by using the portable commands below |
+| `linux/`, `windows/`, `macos/` | that target only |
+
+The payload picker offers `any/` plus the selected target's own folder.
 
 ## DuckyScript commands
 
@@ -96,6 +131,24 @@ Options:
 `GUI` is the Windows / Command / Super key. See
 [`keymaps/us.py`](keymaps/us.py) for every named key and character.
 
+These three are **portable** — they need a target and expand to suit it, so one
+payload can run on all three machines:
+
+| Command | Linux | Windows | macOS |
+| --- | --- | --- | --- |
+| `MOD <key>` | `CTRL <key>` | `CTRL <key>` | `GUI <key>` (Command) |
+| `TERMINAL` | Activities → `terminal` | Win+R → `powershell` | Spotlight → `Terminal` |
+| `LAUNCHER <text>` | Activities → text | Win+R → text | Spotlight → text |
+
+So `MOD c` is copy everywhere, and this payload opens a terminal and runs a
+command on any of the three:
+
+```
+TERMINAL
+STRING echo hello
+ENTER
+```
+
 ## Layout
 
 ```
@@ -104,6 +157,7 @@ badusb/
   duckyscript.py       payload -> HID events compiler (pure Python, testable)
   hid.py               HID report builder + device writer
   keymaps/us.py        US keyboard layout (chars, named keys, modifiers)
+  targets/             per-OS profiles: linux, windows, macos
   setup_gadget.sh      create the USB HID keyboard gadget (run as root)
   teardown_gadget.sh   remove the gadget
   zeroflip-badusb-gadget.service.in   systemd unit template for boot autostart

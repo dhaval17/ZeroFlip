@@ -167,25 +167,118 @@ badusb_status() {
   else
     zf_warn "Autostart   : off (set up the gadget again after each reboot)"
   fi
+
+  local t
+  t="$(badusb_get_target)"
+  zf_info "Target OS   : $t ($(badusb_target_desc "$t"))"
 }
 
-# Print the payload files, one per line.
-badusb_payloads() { ls "$ZF_ROOT"/badusb/payloads/*.txt 2>/dev/null | sort; }
+# --- target OS -------------------------------------------------------------
+# The chosen target is remembered here, outside the repo, so it survives
+# updates and re-clones.
+ZF_TARGET_DIR=/var/lib/zeroflip
+ZF_TARGET_FILE="$ZF_TARGET_DIR/badusb-target"
+ZF_TARGET_DEFAULT=linux
+
+# Names of the available target profiles, one per line.
+badusb_targets() {
+  local f
+  for f in "$ZF_ROOT"/badusb/targets/*.py; do
+    [[ -e $f ]] || continue
+    f="$(basename "$f" .py)"
+    [[ $f == __init__ ]] || printf '%s\n' "$f"
+  done
+}
+
+# True if $1 names an available target profile.
+#
+# Deliberately pipe-free: `badusb_targets | grep -q` would be wrong here,
+# because grep exits on the first match and the writer then dies with EPIPE,
+# which `set -o pipefail` reports as a failed pipeline even though the name
+# matched.
+badusb_is_target() {
+  local names
+  names="$(badusb_targets)"
+  [[ $'\n'"$names"$'\n' == *$'\n'"$1"$'\n'* ]]
+}
+
+# The currently selected target, falling back to the default if unset/unknown.
+badusb_get_target() {
+  local t=""
+  if [[ -f $ZF_TARGET_FILE ]]; then
+    t="$(tr -d '[:space:]' < "$ZF_TARGET_FILE" 2>/dev/null || true)"
+  fi
+  if [[ -z $t ]] || ! badusb_is_target "$t"; then
+    t="$ZF_TARGET_DEFAULT"
+  fi
+  printf '%s\n' "$t"
+}
+
+# One-line description of a target, read from its profile.
+badusb_target_desc() {
+  # No `| head -n1`: see badusb_is_target for why early-exit pipelines are
+  # avoided here. Each profile defines DESCRIPTION once.
+  sed -n 's/^DESCRIPTION[[:space:]]*=[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' \
+    "$ZF_ROOT/badusb/targets/$1.py" 2>/dev/null
+}
+
+badusb_choose_target() {
+  local names cur sel i
+  mapfile -t names < <(badusb_targets)
+  cur="$(badusb_get_target)"
+  echo
+  zf_info "The target OS decides what the portable payload commands expand to:"
+  zf_info "MOD (Ctrl vs Command), TERMINAL and LAUNCHER."
+  echo
+  for i in "${!names[@]}"; do
+    if [[ ${names[$i]} == "$cur" ]]; then
+      printf "   %s%2d%s) %s%-8s%s  %s  %s(current)%s\n" \
+        "$ZF_C_CYAN" $((i + 1)) "$ZF_C_RESET" "$ZF_C_BOLD" "${names[$i]}" \
+        "$ZF_C_RESET" "$(badusb_target_desc "${names[$i]}")" \
+        "$ZF_C_GREEN" "$ZF_C_RESET"
+    else
+      printf "   %s%2d%s) %-8s  %s\n" \
+        "$ZF_C_CYAN" $((i + 1)) "$ZF_C_RESET" "${names[$i]}" \
+        "$(badusb_target_desc "${names[$i]}")"
+    fi
+  done
+  echo
+  read -rp "  Pick a target (number, b=back): " sel || return
+  [[ $sel == b || $sel == B ]] && return
+  [[ $sel =~ ^[0-9]+$ ]] || { zf_err "Not a number."; zf_pause; return; }
+  i=$((sel - 1))
+  ((i >= 0 && i < ${#names[@]})) || { zf_err "Out of range."; zf_pause; return; }
+
+  mkdir -p "$ZF_TARGET_DIR"
+  printf '%s\n' "${names[$i]}" > "$ZF_TARGET_FILE"
+  zf_ok "Target set to ${names[$i]} ($(badusb_target_desc "${names[$i]}"))."
+  zf_pause
+}
+
+# Print the payload files for a target, one per line: the portable ones in
+# any/ plus that target's own.
+badusb_payloads() {
+  local t="$1"
+  ls "$ZF_ROOT"/badusb/payloads/any/*.txt \
+     "$ZF_ROOT/badusb/payloads/$t"/*.txt 2>/dev/null | sort
+}
 
 # Pick a payload and run it. Arg: "dry" or "live".
 badusb_pick() {
-  local mode="$1" d="$ZF_ROOT/badusb" files sel idx f i
-  mapfile -t files < <(badusb_payloads)
+  local mode="$1" d="$ZF_ROOT/badusb" files sel idx f i t label
+  t="$(badusb_get_target)"
+  mapfile -t files < <(badusb_payloads "$t")
   if ((${#files[@]} == 0)); then
-    zf_warn "No payloads found in $d/payloads/"
+    zf_warn "No payloads found in $d/payloads/{any,$t}/"
     zf_pause
     return
   fi
 
   echo
-  zf_info "Payloads:"
+  zf_info "Payloads for target '$t' (portable ones first):"
   for i in "${!files[@]}"; do
-    printf "   %s%2d%s) %s\n" "$ZF_C_CYAN" $((i + 1)) "$ZF_C_RESET" "$(basename "${files[$i]}")"
+    label="$(basename "$(dirname "${files[$i]}")")/$(basename "${files[$i]}")"
+    printf "   %s%2d%s) %s\n" "$ZF_C_CYAN" $((i + 1)) "$ZF_C_RESET" "$label"
   done
   echo
 
@@ -198,18 +291,19 @@ badusb_pick() {
   echo
 
   if [[ $mode == dry ]]; then
-    ( cd "$d" && python3 zeroflip_badusb.py --dry-run "$f" )
+    ( cd "$d" && python3 zeroflip_badusb.py --target "$t" --dry-run "$f" )
     zf_pause
   else
     if [[ ! -e /dev/hidg0 ]]; then
       zf_err "/dev/hidg0 is not present. Enable gadget mode and set up the gadget first."
       zf_pause; return
     fi
-    zf_warn "This sends LIVE keystrokes from '$(basename "$f")' into whatever"
-    zf_warn "machine the Pi's USB data port is connected to."
+    zf_warn "This sends LIVE keystrokes from '$(basename "$f")', built for a '$t'"
+    zf_warn "target, into whatever machine the Pi's USB data port is connected to."
     if zf_confirm "Only continue on a device you are authorized to test. Continue?"; then
       echo
-      ( cd "$d" && python3 zeroflip_badusb.py "$f" ) || zf_err "Player exited with an error."
+      ( cd "$d" && python3 zeroflip_badusb.py --target "$t" "$f" ) \
+        || zf_err "Player exited with an error."
     else
       zf_info "Cancelled."
     fi
@@ -232,9 +326,13 @@ badusb_menu() {
    3)  Remove USB keyboard gadget
    4)  Autostart gadget at boot                (install/remove systemd unit)
    5)  Gadget status
-   6)  Dry-run a payload                       (safe - just prints keystrokes)
-   7)  Play a payload to the target            (LIVE keystrokes)
-   8)  Run module self-tests
+MENU
+    printf "   %s6)%s  Target OS                                %s[%s]%s\n" \
+      "$ZF_C_RESET" "$ZF_C_RESET" "$ZF_C_BOLD" "$(badusb_get_target)" "$ZF_C_RESET"
+    cat <<'MENU'
+   7)  Dry-run a payload                       (safe - just prints keystrokes)
+   8)  Play a payload to the target            (LIVE keystrokes)
+   9)  Run module self-tests
    b)  Back
 
 MENU
@@ -245,9 +343,10 @@ MENU
       3) echo; bash "$d/teardown_gadget.sh" || zf_err "Teardown failed."; zf_pause ;;
       4) badusb_autostart ;;
       5) echo; badusb_status; zf_pause ;;
-      6) badusb_pick dry ;;
-      7) badusb_pick live ;;
-      8) echo; ( cd "$d" && python3 -m unittest discover -s tests ) || zf_err "Tests failed."; zf_pause ;;
+      6) badusb_choose_target ;;
+      7) badusb_pick dry ;;
+      8) badusb_pick live ;;
+      9) echo; ( cd "$d" && python3 -m unittest discover -s tests ) || zf_err "Tests failed."; zf_pause ;;
       b | B | q | Q) return 0 ;;
       *) ;;
     esac

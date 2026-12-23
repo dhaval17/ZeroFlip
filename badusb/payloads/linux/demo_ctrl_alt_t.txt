@@ -1,0 +1,10 @@
+REM Linux demo for desktops where Ctrl+Alt+T opens a terminal directly
+REM (GNOME, Cinnamon, XFCE and others), instead of the Activities search that
+REM the linux target profile's TERMINAL uses. Handy if TERMINAL does not work
+REM on your desktop - or copy this sequence into targets/linux.py.
+REM Only run this against a computer you own or are authorized to test.
+DEFAULT_DELAY 20
+CTRL ALT t
+DELAY 2500
+STRING echo "ZeroFlip BadUSB demo - hello from a Pi Zero 2 W"
+ENTER

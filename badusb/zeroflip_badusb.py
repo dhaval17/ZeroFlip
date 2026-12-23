@@ -8,8 +8,14 @@ to test.
 
 Set up the gadget once with badusb/setup_gadget.sh, then:
 
-    sudo ./zeroflip_badusb.py payloads/demo_hello.txt
-    ./zeroflip_badusb.py --dry-run payloads/demo_hello.txt   # no device needed
+    sudo ./zeroflip_badusb.py payloads/any/demo_hello.txt
+    ./zeroflip_badusb.py -n payloads/any/demo_hello.txt       # no device needed
+
+Payloads that use the portable commands (MOD / TERMINAL / LAUNCHER) need a
+target OS, so that they expand to the right keys for that machine:
+
+    sudo ./zeroflip_badusb.py -t macos payloads/any/demo_terminal_hello.txt
+    ./zeroflip_badusb.py --list-targets
 """
 import argparse
 import importlib
@@ -23,11 +29,32 @@ from duckyscript import compile_script, DuckyError  # noqa: E402
 from hid import HIDKeyboard  # noqa: E402
 
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
 def load_keymap(name):
     try:
         return importlib.import_module("keymaps.%s" % name)
     except ImportError:
         raise SystemExit("unknown keymap %r (see badusb/keymaps/)" % name)
+
+
+def list_targets():
+    """Names of the available target OS profiles."""
+    names = []
+    for fn in sorted(os.listdir(os.path.join(HERE, "targets"))):
+        if fn.endswith(".py") and fn != "__init__.py":
+            names.append(fn[:-3])
+    return names
+
+
+def load_target(name):
+    try:
+        return importlib.import_module("targets.%s" % name)
+    except ImportError:
+        raise SystemExit(
+            "unknown target %r (available: %s)" % (name, ", ".join(list_targets()))
+        )
 
 
 def _reverse_keys(keymap):
@@ -64,23 +91,40 @@ def main(argv=None):
     p = argparse.ArgumentParser(
         description="Play a DuckyScript payload over a USB HID keyboard gadget."
     )
-    p.add_argument("payload", help="path to the DuckyScript payload file")
+    p.add_argument("payload", nargs="?", help="path to the DuckyScript payload file")
     p.add_argument("-d", "--device", default="/dev/hidg0",
                    help="HID gadget device (default: /dev/hidg0)")
     p.add_argument("-l", "--layout", default="us",
                    help="keyboard layout / keymap (default: us)")
+    p.add_argument("-t", "--target", default=None,
+                   help="target OS profile for portable payload commands "
+                        "(MOD / TERMINAL / LAUNCHER); one of: %s"
+                        % ", ".join(list_targets()))
+    p.add_argument("--list-targets", action="store_true",
+                   help="list the available target OS profiles and exit")
     p.add_argument("--start-delay", type=float, default=1.0,
                    help="seconds to wait before typing (default: 1.0)")
     p.add_argument("-n", "--dry-run", action="store_true",
                    help="print what would be typed, without using the device")
     args = p.parse_args(argv)
 
+    if args.list_targets:
+        for name in list_targets():
+            prof = load_target(name)
+            print("%-8s %s" % (name, getattr(prof, "DESCRIPTION", "")))
+        return 0
+
+    if not args.payload:
+        p.error("a payload is required (or use --list-targets)")
+
     keymap = load_keymap(args.layout)
+    target = load_target(args.target) if args.target else None
+
     with open(args.payload, "r", encoding="utf-8") as f:
         text = f.read()
 
     try:
-        events = compile_script(text, keymap)
+        events = compile_script(text, keymap, target)
     except DuckyError as e:
         raise SystemExit("payload error: %s" % e)
 

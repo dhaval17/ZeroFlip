@@ -1,0 +1,10 @@
+REM Windows demo: open Notepad from the Win+R run box and type a message.
+REM Harmless - it types into a new, empty, unsaved document.
+REM Only run this against a computer you own or are authorized to test.
+DEFAULT_DELAY 20
+LAUNCHER notepad
+DELAY 2000
+STRING Hello from ZeroFlip!
+ENTER
+STRING Typed by a Raspberry Pi Zero 2 W pretending to be a USB keyboard.
+ENTER

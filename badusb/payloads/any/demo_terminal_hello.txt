@@ -1,0 +1,9 @@
+REM Portable demo: open a terminal on the target and echo a message.
+REM TERMINAL expands per target OS - Activities search on Linux, Win+R and
+REM PowerShell on Windows, Spotlight and Terminal.app on macOS - so this one
+REM payload runs on all three.
+REM Only run this against a computer you own or are authorized to test.
+DEFAULT_DELAY 20
+TERMINAL
+STRING echo "ZeroFlip BadUSB demo - hello from a Pi Zero 2 W"
+ENTER
