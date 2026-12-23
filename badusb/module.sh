@@ -73,6 +73,62 @@ badusb_enable_gadget_mode() {
   zf_pause
 }
 
+# --- autostart at boot (systemd) -------------------------------------------
+ZF_SERVICE_NAME="zeroflip-badusb-gadget.service"
+ZF_SERVICE_PATH="/etc/systemd/system/$ZF_SERVICE_NAME"
+
+badusb_service_installed() { [[ -f $ZF_SERVICE_PATH ]]; }
+badusb_service_enabled()   { systemctl is-enabled --quiet "$ZF_SERVICE_NAME" 2>/dev/null; }
+
+# Install or remove the systemd unit that recreates the gadget at every boot.
+badusb_autostart() {
+  local tmpl="$ZF_ROOT/badusb/zeroflip-badusb-gadget.service.in"
+  echo
+
+  if badusb_service_installed; then
+    if badusb_service_enabled; then
+      zf_ok "Autostart is ON (unit at $ZF_SERVICE_PATH, enabled at boot)."
+    else
+      zf_warn "The unit is installed at $ZF_SERVICE_PATH but not enabled at boot."
+    fi
+    if zf_confirm "Turn autostart off and remove the unit?"; then
+      systemctl disable --quiet "$ZF_SERVICE_NAME" 2>/dev/null || true
+      rm -f "$ZF_SERVICE_PATH"
+      systemctl daemon-reload
+      zf_ok "Autostart removed. The current gadget stays up until the next reboot."
+    else
+      zf_info "No changes made."
+    fi
+    zf_pause; return
+  fi
+
+  if [[ ! -f $tmpl ]]; then
+    zf_err "Unit template not found: $tmpl"
+    zf_pause; return
+  fi
+
+  zf_info "This installs a systemd unit so the USB keyboard gadget is created at"
+  zf_info "every boot, instead of running 'Set up USB keyboard gadget' by hand."
+  zf_info "It only creates the device; it never types anything on its own."
+  zf_info "Unit: $ZF_SERVICE_PATH"
+  echo
+  zf_confirm "Install and enable it now?" || { zf_info "No changes made."; zf_pause; return; }
+
+  sed "s|@ZF_ROOT@|$ZF_ROOT|g" "$tmpl" > "$ZF_SERVICE_PATH"
+  systemctl daemon-reload
+  if systemctl enable --now --quiet "$ZF_SERVICE_NAME"; then
+    zf_ok "Autostart is ON; the gadget will be created at boot."
+  else
+    zf_err "Could not enable the unit. Check: systemctl status $ZF_SERVICE_NAME"
+  fi
+  if [[ -e /dev/hidg0 ]]; then
+    zf_ok "/dev/hidg0 is present now."
+  else
+    zf_warn "/dev/hidg0 not present yet. Check: systemctl status $ZF_SERVICE_NAME"
+  fi
+  zf_pause
+}
+
 badusb_status() {
   local gad=/sys/kernel/config/usb_gadget/zeroflip cfg udc
   cfg="$(badusb_bootcfg)"
@@ -102,6 +158,14 @@ badusb_status() {
     zf_warn "Gadget      : created but not bound to a controller"
   else
     zf_warn "Gadget      : not created"
+  fi
+
+  if badusb_service_installed && badusb_service_enabled; then
+    zf_ok   "Autostart   : on (gadget is recreated at boot)"
+  elif badusb_service_installed; then
+    zf_warn "Autostart   : unit installed but not enabled at boot"
+  else
+    zf_warn "Autostart   : off (set up the gadget again after each reboot)"
   fi
 }
 
@@ -166,10 +230,11 @@ badusb_menu() {
    1)  Enable USB gadget mode in boot config   (one-time; reboots)
    2)  Set up USB keyboard gadget              (creates /dev/hidg0)
    3)  Remove USB keyboard gadget
-   4)  Gadget status
-   5)  Dry-run a payload                       (safe - just prints keystrokes)
-   6)  Play a payload to the target            (LIVE keystrokes)
-   7)  Run module self-tests
+   4)  Autostart gadget at boot                (install/remove systemd unit)
+   5)  Gadget status
+   6)  Dry-run a payload                       (safe - just prints keystrokes)
+   7)  Play a payload to the target            (LIVE keystrokes)
+   8)  Run module self-tests
    b)  Back
 
 MENU
@@ -178,10 +243,11 @@ MENU
       1) badusb_enable_gadget_mode ;;
       2) echo; bash "$d/setup_gadget.sh" || zf_err "Setup failed."; zf_pause ;;
       3) echo; bash "$d/teardown_gadget.sh" || zf_err "Teardown failed."; zf_pause ;;
-      4) echo; badusb_status; zf_pause ;;
-      5) badusb_pick dry ;;
-      6) badusb_pick live ;;
-      7) echo; ( cd "$d" && python3 -m unittest discover -s tests ) || zf_err "Tests failed."; zf_pause ;;
+      4) badusb_autostart ;;
+      5) echo; badusb_status; zf_pause ;;
+      6) badusb_pick dry ;;
+      7) badusb_pick live ;;
+      8) echo; ( cd "$d" && python3 -m unittest discover -s tests ) || zf_err "Tests failed."; zf_pause ;;
       b | B | q | Q) return 0 ;;
       *) ;;
     esac

@@ -54,7 +54,17 @@ printf '\x05\x01\x09\x06\xa1\x01\x05\x07\x19\xe0\x29\xe7\x15\x00\x25\x01\x75\x01
 ln -s functions/hid.usb0 configs/c.1/
 
 # 4. Bind the gadget to the USB device controller to bring it up.
-udc="${UDC:-$(ls /sys/class/udc 2>/dev/null | head -n1)}"
+# Wait briefly for a controller: when this runs at boot from the systemd unit,
+# dwc2 can register its UDC a moment after the service starts.
+udc="${UDC:-}"
+for _ in $(seq 1 20); do
+  if [[ -z "$udc" ]]; then
+    udc="$(ls /sys/class/udc 2>/dev/null | head -n1)"
+  fi
+  if [[ -n "$udc" ]]; then break; fi
+  sleep 0.5
+done
+
 if [[ -z "$udc" ]]; then
   echo "No USB device controller in /sys/class/udc." >&2
   echo "Enable USB gadget mode first (ZeroFlip menu: BadUSB > Enable USB gadget mode)," >&2

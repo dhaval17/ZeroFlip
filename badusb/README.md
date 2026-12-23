@@ -52,15 +52,14 @@ against a payload.
    sudo ./setup_gadget.sh
    ```
 
-   This creates `/dev/hidg0`. To make it come up at every boot, install the
-   provided systemd unit (edit the paths in it first):
+   This creates `/dev/hidg0`. Remove it again with `sudo ./teardown_gadget.sh`.
 
-   ```bash
-   sudo cp zeroflip-badusb-gadget.service /etc/systemd/system/
-   sudo systemctl enable --now zeroflip-badusb-gadget.service
-   ```
-
-   Remove the gadget with `sudo ./teardown_gadget.sh`.
+3. Optional, so you don't repeat step 2 after every reboot: menu →
+   **Autostart gadget at boot**. It fills the install path into
+   [`zeroflip-badusb-gadget.service.in`](zeroflip-badusb-gadget.service.in),
+   writes it to `/etc/systemd/system/zeroflip-badusb-gadget.service`, and
+   enables it. The same menu entry turns it back off and removes the unit.
+   The unit only creates the keyboard device — it never types anything by itself.
 
 ## Playing a payload
 
@@ -107,7 +106,7 @@ badusb/
   keymaps/us.py        US keyboard layout (chars, named keys, modifiers)
   setup_gadget.sh      create the USB HID keyboard gadget (run as root)
   teardown_gadget.sh   remove the gadget
-  zeroflip-badusb-gadget.service   systemd unit to set it up at boot
+  zeroflip-badusb-gadget.service.in   systemd unit template for boot autostart
   payloads/            example payloads
   tests/               unit tests for the compiler (no device needed)
 ```
