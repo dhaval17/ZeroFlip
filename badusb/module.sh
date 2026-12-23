@@ -256,10 +256,12 @@ badusb_choose_target() {
 }
 
 # Print the payload files for a target, one per line: the portable ones in
-# any/ plus that target's own.
+# any/, that target's own, and any left loose in payloads/ (so payloads you
+# drop in yourself, or ones from before the per-target split, still show up).
 badusb_payloads() {
   local t="$1"
-  ls "$ZF_ROOT"/badusb/payloads/any/*.txt \
+  ls "$ZF_ROOT"/badusb/payloads/*.txt \
+     "$ZF_ROOT"/badusb/payloads/any/*.txt \
      "$ZF_ROOT/badusb/payloads/$t"/*.txt 2>/dev/null | sort
 }
 
