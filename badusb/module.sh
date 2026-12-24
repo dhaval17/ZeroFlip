@@ -341,6 +341,21 @@ badusb_choose_identity() {
   zf_pause
 }
 
+# Live typing: this terminal becomes the target's keyboard.
+badusb_livetype() {
+  local d="$ZF_ROOT/badusb"
+  echo
+  if [[ ! -e /dev/hidg0 ]]; then
+    zf_err "/dev/hidg0 is not present. Enable gadget mode and set up the gadget first."
+    zf_pause; return
+  fi
+  zf_warn "Everything you type will go to the machine on the other end of the"
+  zf_warn "USB cable, including Ctrl-C. Ctrl-] brings you back here."
+  echo
+  ( cd "$d" && python3 livetype.py ) || zf_err "Live typing exited with an error."
+  zf_pause
+}
+
 # Presets: a saved target + payload, fired in one keypress.
 badusb_presets() {
   local d="$ZF_ROOT/badusb" names=() targets=() paths=() missing=() choice i
@@ -493,8 +508,9 @@ MENU
    9)  Create a payload                        (guided; writes a new payload)
   10)  Dry-run a payload                       (safe - just prints keystrokes)
   11)  Play a payload to the target            (LIVE keystrokes)
-  12)  View send log                           (what was played, and when)
-  13)  Run module self-tests
+  12)  Live type to the target                 (your keys go straight there)
+  13)  View send log                           (what was played, and when)
+  14)  Run module self-tests
    b)  Back
 
 MENU
@@ -514,8 +530,9 @@ MENU
          zf_pause ;;
       10) badusb_pick dry ;;
       11) badusb_pick live ;;
-      12) echo; ( cd "$d" && python3 zeroflip_badusb.py --show-log 20 ); zf_pause ;;
-      13) echo; ( cd "$d" && python3 -m unittest discover -s tests ) || zf_err "Tests failed."; zf_pause ;;
+      12) badusb_livetype ;;
+      13) echo; ( cd "$d" && python3 zeroflip_badusb.py --show-log 20 ); zf_pause ;;
+      14) echo; ( cd "$d" && python3 -m unittest discover -s tests ) || zf_err "Tests failed."; zf_pause ;;
       b | B | q | Q) return 0 ;;
       *) ;;
     esac

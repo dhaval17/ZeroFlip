@@ -75,17 +75,20 @@ class SerialNumberTests(unittest.TestCase):
     def test_setup_does_not_build_a_serial_from_the_clock(self):
         # The old bug: echo "zeroflip-$(date +%s)" > .../serialnumber, which
         # gave the host a different keyboard to remember on every boot.
-        script = open(SETUP, encoding="utf-8").read()
+        with open(SETUP, encoding="utf-8") as f:
+            script = f.read()
         self.assertNotIn("date +%s", script)
 
     def test_setup_derives_the_serial_from_machine_id(self):
-        script = open(SETUP, encoding="utf-8").read()
+        with open(SETUP, encoding="utf-8") as f:
+            script = f.read()
         self.assertIn("/etc/machine-id", script)
 
     def test_the_machine_id_is_hashed_rather_than_sent_as_is(self):
         # The machine id identifies this host and is meant to stay on it, while
         # a USB serial is read by every machine the device is plugged into.
-        script = open(SETUP, encoding="utf-8").read()
+        with open(SETUP, encoding="utf-8") as f:
+            script = f.read()
         self.assertIn("sha256sum", script)
         self.assertIn("zeroflip-badusb:", script)  # salted, not a bare hash
 

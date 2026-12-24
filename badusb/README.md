@@ -251,6 +251,39 @@ Two things matter more than the ids:
   "not supported". This is why a host that does not recognise the ids may ask
   about the layout, and there is nothing ZeroFlip can set to answer it.
 
+## Live typing
+
+**BadUSB → Live type** turns your terminal into the target's keyboard. Every key
+you press is translated to a HID report and sent straight on, so you can drive a
+machine you can only reach through the Pi — fix something at a login prompt, work
+in a shell, answer a dialog.
+
+```
+  Live typing. Everything you type goes to the host.
+  Ctrl-] ends the session; Ctrl-C is sent to the host, not here.
+```
+
+Letters, digits, symbols, Enter, Tab, Backspace, Escape, the arrow keys,
+Home/End/Page keys, Delete, Insert and F1–F4 are all relayed, as are Ctrl
+combinations — including **Ctrl-C, which goes to the target's shell rather than
+interrupting ZeroFlip**. That is the point, and it is why the way out is
+**Ctrl-]** (the long-standing telnet and ssh convention), which sits just above
+the relayed Ctrl range so it can never be mistaken for a key meant for the host.
+
+There is no local echo: what you type appears on the target, not here. A key the
+keymap cannot represent is dropped rather than guessed at — sending the wrong key
+into someone's shell is worse than sending none.
+
+The session is recorded in the send log as `(live typing)` with a keystroke
+count. As with payloads, **what you typed is never recorded** — only that a
+session happened and how long it was.
+
+From a shell, without the menu:
+
+```bash
+sudo ./livetype.py            # Ctrl-] to stop
+```
+
 ## Presets
 
 Picking a target and hunting for a payload every time gets old when you are
@@ -416,6 +449,7 @@ badusb/
   hid.py               HID report builder, device writer, LED report reader
   builder.py           guided payload creator (pure generator + wizard)
   presets.py           saved target + payload combinations
+  livetype.py          relay your own keystrokes to the host
   prompt.py            console prompts shared by the wizards
   meta.py              payload NAME/DESCRIPTION header parser
   sendlog.py           audit log of what was played, and when
