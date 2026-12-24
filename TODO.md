@@ -59,8 +59,7 @@ Deferred — the largest software item.
 
 ## Smaller items
 
-- Test the `windows` and `macos` BadUSB target profiles and adjust their `DELAY`
-  values if needed.
+- Test the `windows` BadUSB target profile and adjust its `DELAY` values if needed.
 
 ## Not yet planned
 

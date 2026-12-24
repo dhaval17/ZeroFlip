@@ -137,10 +137,10 @@ terminal. They are short, editable files — if your desktop opens a terminal
 differently (KDE and XFCE differ from GNOME), edit `TERMINAL` in
 [`targets/linux.py`](targets/linux.py) rather than changing payloads.
 
-**Profile status:** `windows` and `macos` follow each system's documented
-behaviour but are untested, so treat their `TERMINAL` and `LAUNCHER` timings as a
-starting point — check them with `--dry-run` first, and lengthen the `DELAY` steps
-if the target is slow to open its launcher.
+**Profile status:** `windows` follows the system's documented behaviour but is
+untested, so treat its `TERMINAL` and `LAUNCHER` timings as a starting point:
+check it with `--dry-run` first, and lengthen the `DELAY` steps if the target is
+slow to open its run box.
 
 ## Naming payloads
 
