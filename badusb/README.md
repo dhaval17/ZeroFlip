@@ -294,9 +294,13 @@ is cloned elsewhere. If a preset's payload is later deleted, it is listed as
 2. **Application to open** — a list drawn from that target's profile (Terminal,
    TextEdit, Safari… on macOS; PowerShell, Notepad, Explorer… on Windows), plus
    *none* to type wherever the cursor already is, or *other* to name one yourself.
-3. **What to type**, whether to press Enter after it, and how fast — the
-   milliseconds between characters, and how long to wait for the application.
-4. **Name and description** for the header.
+3. **What to type** — a line at a time, with an empty line to finish, so a
+   payload can type several lines (each becomes a `STRING`, with an `ENTER`
+   after it if you ask for one). Finishing straight away types nothing, which is
+   how you build a payload that only opens an application.
+4. **How fast** — the milliseconds between characters, and how long to wait for
+   the application to open.
+5. **Name and description** for the header.
 
 It then shows the payload it would write, with its keystroke count, and saves it
 only once you agree.

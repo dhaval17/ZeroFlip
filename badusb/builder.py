@@ -173,8 +173,18 @@ def _wizard(default_target=None):
 
         elif step == 2:
             print()
-            text = _ask("Text to type (leave empty for none)")
-            press_enter = _ask_yes("Press Enter after it", True) if text else False
+            print("  Text to type, a line at a time. An empty line finishes;")
+            print("  finishing straight away types nothing.")
+            text_lines = []
+            while True:
+                part = _ask("Line %d" % (len(text_lines) + 1))
+                if not part:
+                    break
+                text_lines.append(part)
+            text = "\n".join(text_lines)
+            if len(text_lines) > 1:
+                print("  %d lines." % len(text_lines))
+            press_enter = _ask_yes("Press Enter after each line", True) if text else False
             key_delay = _ask_int(
                 "Milliseconds between characters (0 = as fast as possible)", 0)
             if app and not use_terminal:

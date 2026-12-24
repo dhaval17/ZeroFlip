@@ -204,9 +204,33 @@ class NavigationTests(unittest.TestCase):
         self.assertIn("nothing was saved", out.getvalue().lower())
         self.assertNotIn("Saved /", out.getvalue())
 
+    def test_wizard_collects_several_lines_of_text(self):
+        # target, app, three lines, blank to finish, enter?, key delay,
+        # name, description, then decline the save.
+        answers = ["1", "1", "one", "two", "three", "", "y", "0",
+                   "Multi test", "desc", "n"]
+        with mock.patch("builtins.input", side_effect=answers), \
+                redirect_stdout(io.StringIO()) as out:
+            wizard("linux")
+        shown = out.getvalue()
+        for line in ("STRING one", "STRING two", "STRING three"):
+            self.assertIn(line, shown)
+        self.assertIn("3 lines.", shown)
+
+    def test_wizard_accepts_no_text_at_all(self):
+        # Finishing the text straight away is how you build an open-only payload.
+        answers = ["1", "2", "", "0", "2500", "Opener", "desc", "n"]
+        with mock.patch("builtins.input", side_effect=answers), \
+                redirect_stdout(io.StringIO()) as out:
+            wizard("linux")
+        shown = out.getvalue()
+        self.assertNotIn("STRING", shown)
+        self.assertIn("TERMINAL", shown)
+
     def test_declining_the_save_writes_nothing(self):
         before = sorted(os.listdir(os.path.join(PAYLOAD_ROOT, "any")))
-        answers = ["1", "1", "hello", "y", "0", "Nav test", "desc", "n"]
+        # "hello" then a blank line to finish the text, then the rest.
+        answers = ["1", "1", "hello", "", "y", "0", "Nav test", "desc", "n"]
         with mock.patch("builtins.input", side_effect=answers), \
                 redirect_stdout(io.StringIO()) as out:
             wizard("linux")
