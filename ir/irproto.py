@@ -197,6 +197,41 @@ def decode(timings):
     return None
 
 
+def split_signal(timings, gap_us=12000, min_edges=8):
+    """Split one long capture into the separate button presses it contains.
+
+    A receiver left listening produces a stream with many frames in it - a held
+    button repeats, and several buttons may be pressed. Frames are separated by
+    a long idle space (tens of ms), while the gaps *within* a frame are short
+    (at most the ~4.5 ms header here). Splitting on any space longer than
+    gap_us therefore cuts the stream into individual signals without breaking a
+    frame apart.
+
+    Each returned signal starts and ends on a pulse. Fragments shorter than
+    min_edges (stray noise, and NEC's 3-edge repeat code) are dropped.
+    """
+    signals = []
+    current = []
+    for index, duration in enumerate(timings):
+        is_space = index % 2 == 1  # the stream alternates pulse, space, ...
+        if is_space and duration > gap_us:
+            if len(current) >= min_edges:
+                signals.append(_trim_to_pulses(current))
+            current = []
+            continue
+        current.append(duration)
+    if len(current) >= min_edges:
+        signals.append(_trim_to_pulses(current))
+    return signals
+
+
+def _trim_to_pulses(signal):
+    """A signal should begin and end on a pulse; drop a dangling trailing space."""
+    if len(signal) % 2 == 0:
+        return signal[:-1]
+    return signal
+
+
 def encode(signal):
     """Turn a decoded signal dict back into raw timings."""
     protocol = signal["protocol"]

@@ -75,6 +75,49 @@ class SircTests(unittest.TestCase):
         self.assertEqual(irproto.sirc_decode(irproto.sirc_encode(1, 2, 20))["protocol"], "SIRC20")
 
 
+class SplitTests(unittest.TestCase):
+    def _stream(self, *signals, gap=100000):
+        """Join encoded signals with a long idle gap between them."""
+        out = []
+        for i, sig in enumerate(signals):
+            if i:
+                out.append(gap)  # idle space separating frames
+            out += irproto.encode(sig)
+        return out
+
+    def test_a_single_signal_comes_back_whole(self):
+        sig = {"protocol": "NEC", "address": 4, "command": 8}
+        parts = irproto.split_signal(irproto.encode(sig))
+        self.assertEqual(len(parts), 1)
+        self.assertEqual(irproto.decode(parts[0]), sig)
+
+    def test_two_presses_split_into_two(self):
+        a = {"protocol": "NEC", "address": 4, "command": 8}
+        b = {"protocol": "SIRC", "address": 1, "command": 0x12}
+        parts = irproto.split_signal(self._stream(a, b))
+        self.assertEqual(len(parts), 2)
+        self.assertEqual(irproto.decode(parts[0]), a)
+        self.assertEqual(irproto.decode(parts[1]), b)
+
+    def test_the_header_space_does_not_split_a_frame(self):
+        # NEC's 4500us header space must not be mistaken for a frame gap.
+        sig = {"protocol": "NEC", "address": 0, "command": 0x45}
+        self.assertEqual(len(irproto.split_signal(irproto.encode(sig))), 1)
+
+    def test_short_fragments_are_dropped(self):
+        # A NEC repeat code (9000, 2250, 560) is too short to be a signal.
+        stream = irproto.encode({"protocol": "NEC", "address": 4, "command": 8})
+        stream += [100000, 9000, 2250, 560]
+        self.assertEqual(len(irproto.split_signal(stream)), 1)
+
+    def test_a_trailing_gap_leaves_one_signal(self):
+        stream = irproto.encode({"protocol": "NEC", "address": 4, "command": 8}) + [100000]
+        parts = irproto.split_signal(stream)
+        self.assertEqual(len(parts), 1)
+        self.assertEqual(irproto.decode(parts[0]),
+                         {"protocol": "NEC", "address": 4, "command": 8})
+
+
 class RejectionTests(unittest.TestCase):
     def test_noise_decodes_to_nothing(self):
         self.assertIsNone(irproto.decode([100, 200, 300, 400, 500]))

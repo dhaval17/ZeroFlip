@@ -48,17 +48,27 @@ From the menu:
 
 - **Browse / inspect a remote** — list a `.ir` file's signals and show one with
   its decoded protocol and raw timings. Needs no hardware.
-- **Learn a button** — point a remote at the receiver, press once, and the
-  capture is decoded (or saved raw if the protocol is unknown) into a `.ir` file.
+- **Observe & save signals** — watch the air for a few seconds and save
+  everything that comes in. Hold or tap buttons on a remote; each distinct
+  signal is decoded and saved to a `.ir` file. A held button that repeats is
+  saved once, and a signal already in the file is not duplicated.
+- **Learn one named button** — the targeted version: press a single button once
+  and save it under a name you choose.
 - **Send a signal** — transmit one from a `.ir` file through the IR LED.
+
+The reader splits the incoming stream into separate button presses on the long
+idle gap between frames (over 12 ms by default; the gaps *within* a frame are at
+most ~4.5 ms), decodes each, and keeps the distinct ones. A signal it cannot
+name is kept as a **raw** capture so it still replays.
 
 From a shell:
 
 ```bash
 ./zeroflip_ir.py list  remotes/demo.ir
 ./zeroflip_ir.py show  remotes/demo.ir NEC_Power
+./zeroflip_ir.py read  remotes/mine.ir --duration 10      # observe & save (needs hardware)
+./zeroflip_ir.py learn remotes/mine.ir Power              # one button (needs hardware)
 ./zeroflip_ir.py send  remotes/demo.ir NEC_Power          # needs hardware
-./zeroflip_ir.py learn remotes/mine.ir Power              # needs hardware
 ./zeroflip_ir.py send  remotes/demo.ir NEC_Power -n       # print, don't transmit
 ```
 
