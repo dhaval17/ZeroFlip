@@ -82,6 +82,13 @@ class SerialNumberTests(unittest.TestCase):
         script = open(SETUP, encoding="utf-8").read()
         self.assertIn("/etc/machine-id", script)
 
+    def test_the_machine_id_is_hashed_rather_than_sent_as_is(self):
+        # The machine id identifies this host and is meant to stay on it, while
+        # a USB serial is read by every machine the device is plugged into.
+        script = open(SETUP, encoding="utf-8").read()
+        self.assertIn("sha256sum", script)
+        self.assertIn("zeroflip-badusb:", script)  # salted, not a bare hash
+
 
 if __name__ == "__main__":
     unittest.main()

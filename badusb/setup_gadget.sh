@@ -65,9 +65,15 @@ echo 0x0200        > bcdUSB      # USB 2.0
 # this as the same keyboard it has already seen. A serial derived from the
 # clock made every boot look like a brand new device, which is when a host
 # starts asking what kind of keyboard it is.
+#
+# It is a salted hash of the machine id rather than the id itself: the machine
+# id is a stable identifier of this host that is meant to stay on it, and a USB
+# serial is read by every machine this is ever plugged into. Hashing keeps the
+# serial stable and unique without putting the real value on the wire.
 serial=""
 if [[ -r /etc/machine-id ]]; then
-  serial="$(tr -cd '[:xdigit:]' < /etc/machine-id | cut -c1-12 || true)"
+  serial="$(printf 'zeroflip-badusb:%s' "$(cat /etc/machine-id)" \
+            | sha256sum | tr -cd '[:xdigit:]' | cut -c1-12 || true)"
 fi
 [[ -n $serial ]] || serial="000000000000"
 

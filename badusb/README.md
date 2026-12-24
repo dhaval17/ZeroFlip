@@ -178,6 +178,11 @@ Two things matter more than the ids:
   `/etc/machine-id`, so the host sees the same keyboard every boot. It used to be
   built from the clock, which made every boot look like a brand-new device — and
   a brand-new keyboard is exactly when macOS runs its Keyboard Setup Assistant.
+  The machine id is *hashed* with a ZeroFlip salt rather than used directly: it
+  identifies this host and is meant to stay on it, whereas a USB serial is read
+  by every machine the device is plugged into. Note the flip side of a stable
+  serial — a host can recognise this device again later, which is the point, but
+  it does mean the device is identifiable across connections.
 - **The HID country code cannot be set** through configfs: the kernel's
   `usb_f_hid` exposes no attribute for it, so the descriptor always reports
   "not supported". macOS may therefore still ask about the layout once. With a
