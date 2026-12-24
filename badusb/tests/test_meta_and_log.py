@@ -8,7 +8,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import sendlog  # noqa: E402
-from meta import read_metadata, display_name  # noqa: E402
+from meta import read_metadata  # noqa: E402
 
 PAYLOAD_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "payloads"
@@ -54,10 +54,6 @@ class MetadataTests(unittest.TestCase):
 
     def test_colon_in_the_value_is_kept(self):
         self.assertEqual(read_metadata("REM DESC: a: b")["description"], "a: b")
-
-    def test_display_name_falls_back_to_filename(self):
-        self.assertEqual(display_name("STRING a", "demo.txt"), "demo.txt")
-        self.assertEqual(display_name("REM NAME: Hi", "demo.txt"), "Hi")
 
     def test_shipped_demos_have_a_name_and_description(self):
         """Only the demos that ship with ZeroFlip are held to this.

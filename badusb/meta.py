@@ -42,9 +42,3 @@ def read_metadata(text):
         if field and field not in meta:
             meta[field] = value.strip()
     return meta
-
-
-def display_name(text, filename):
-    """The payload's name, falling back to its file name."""
-    name = read_metadata(text).get("name", "")
-    return name or filename

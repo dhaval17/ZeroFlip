@@ -10,6 +10,11 @@ a single payload can run against any of them. Each profile module defines:
     LAUNCHER     DuckyScript lines that open the OS launcher / run box and
                  leave it ready for text to be typed into it
     TERMINAL     DuckyScript lines that open a terminal and leave it focused
+    APPS         applications the payload builder offers, as (label, text to
+                 type into the launcher) pairs
+    TERMINAL_APP the label in APPS that is really this OS's terminal, so the
+                 builder can emit the portable TERMINAL command for it instead
+                 of tying the payload to one OS with LAUNCHER
 
 Payloads written with MOD, LAUNCHER and TERMINAL are portable; payloads that
 spell out keys directly are tied to whatever OS they were written for.
