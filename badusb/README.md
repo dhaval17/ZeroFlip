@@ -145,6 +145,44 @@ untested, so treat its `TERMINAL` and `LAUNCHER` timings as a starting point:
 check it with `--dry-run` first, and lengthen the `DELAY` steps if the target is
 slow to open its run box.
 
+## USB identity
+
+Every USB device tells the host who it is: a vendor id, a product id, and some
+strings. ZeroFlip's default is honest about being a gadget rather than a product,
+which some hosts report as a generic or composite device rather than naming it.
+
+**BadUSB → USB identity** picks which one to advertise. The gadget sends its
+identity when it is created, so a change takes effect after **Remove USB keyboard
+gadget** then **Set up USB keyboard gadget**, or after a reboot with autostart on.
+
+To look like a keyboard a host already knows, copy
+[`identities/template.conf`](identities/template.conf) and fill in the ids of a
+keyboard you own, read from a machine it is plugged into:
+
+```bash
+lsusb | grep -i keyboard
+# Bus 001 Device 003: ID 05ac:029c Apple, Inc. Magic Keyboard
+#                        ^^^^ ^^^^  ->  VENDOR_ID=0x05ac  PRODUCT_ID=0x029c
+```
+
+Identities you add are not tracked by git — they stay on your device, like the
+payloads you create. Ids identify a product, so a device advertising another
+vendor's ids is claiming to be their hardware: normal for a test device of your
+own, but don't ship or sell anything carrying ids you weren't allocated.
+
+### If a host cannot work out what it is
+
+Two things matter more than the ids:
+
+- **The serial number must be stable.** ZeroFlip derives it from
+  `/etc/machine-id`, so the host sees the same keyboard every boot. It used to be
+  built from the clock, which made every boot look like a brand-new device — and
+  a brand-new keyboard is exactly when macOS runs its Keyboard Setup Assistant.
+- **The HID country code cannot be set** through configfs: the kernel's
+  `usb_f_hid` exposes no attribute for it, so the descriptor always reports
+  "not supported". macOS may therefore still ask about the layout once. With a
+  stable serial it should only ask once, not on every connection.
+
 ## Presets
 
 Picking a target and hunting for a payload every time gets old when you are
@@ -311,6 +349,7 @@ badusb/
   sendlog.py           audit log of what was played, and when
   keymaps/us.py        US keyboard layout (chars, named keys, modifiers)
   targets/             per-OS profiles: linux, windows, macos
+  identities/          USB identities the gadget can advertise
   setup_gadget.sh      create the USB HID keyboard gadget (run as root)
   teardown_gadget.sh   remove the gadget
   zeroflip-badusb-gadget.service.in   systemd unit template for boot autostart

@@ -25,6 +25,12 @@ captures/
 badusb/payloads/**/*.txt
 !badusb/payloads/**/demo_*.txt
 
+# USB identities you add stay on your device too. They may carry the ids of
+# hardware you own, which are not ours to publish.
+badusb/identities/*.conf
+!badusb/identities/zeroflip.conf
+!badusb/identities/template.conf
+
 # Editors and OS
 .vscode/
 .idea/

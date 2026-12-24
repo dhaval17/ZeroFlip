@@ -28,15 +28,53 @@ fi
 mkdir -p "$GADGET"
 cd "$GADGET"
 
-echo 0x1d6b > idVendor          # Linux Foundation (generic / placeholder)
-echo 0x0104 > idProduct         # Multifunction Composite Gadget
-echo 0x0100 > bcdDevice         # device version 1.0.0
-echo 0x0200 > bcdUSB            # USB 2.0
+# The identity the host sees. Which one is in use is remembered in
+# /var/lib/zeroflip/badusb-identity; see identities/ for the files.
+identity="${ZF_IDENTITY:-}"
+if [[ -z $identity && -r /var/lib/zeroflip/badusb-identity ]]; then
+  identity="$(tr -d '[:space:]' < /var/lib/zeroflip/badusb-identity || true)"
+fi
+[[ -n $identity ]] || identity=zeroflip
+identity_file="$HERE/identities/$identity.conf"
+if [[ ! -r $identity_file ]]; then
+  echo "NOTE: identity '$identity' not found; using zeroflip." >&2
+  identity_file="$HERE/identities/zeroflip.conf"
+fi
+
+# Read one key from the identity file. No pipeline: an early-exiting one can
+# report failure under `set -o pipefail`.
+id_get() { sed -n "s/^$1=\(.*\)$/\1/p" "$identity_file"; }
+
+vendor_id="$(id_get VENDOR_ID)"
+product_id="$(id_get PRODUCT_ID)"
+manufacturer="$(id_get MANUFACTURER)"
+product="$(id_get PRODUCT)"
+bcd_device="$(id_get BCD_DEVICE)"
+[[ -n $vendor_id ]] || vendor_id=0x1d6b
+[[ -n $product_id ]] || product_id=0x0104
+[[ -n $manufacturer ]] || manufacturer="ZeroFlip"
+[[ -n $product ]] || product="ZeroFlip Keyboard"
+[[ -n $bcd_device ]] || bcd_device=0x0100
+
+echo "$vendor_id"  > idVendor
+echo "$product_id" > idProduct
+echo "$bcd_device" > bcdDevice   # the device's own version number
+echo 0x0200        > bcdUSB      # USB 2.0
+
+# A serial number that does not change between boots, so the host recognises
+# this as the same keyboard it has already seen. A serial derived from the
+# clock made every boot look like a brand new device, which is when a host
+# starts asking what kind of keyboard it is.
+serial=""
+if [[ -r /etc/machine-id ]]; then
+  serial="$(tr -cd '[:xdigit:]' < /etc/machine-id | cut -c1-12 || true)"
+fi
+[[ -n $serial ]] || serial="000000000000"
 
 mkdir -p strings/0x409          # 0x409 = US English
-echo "zeroflip-$(date +%s)" > strings/0x409/serialnumber
-echo "ZeroFlip"               > strings/0x409/manufacturer
-echo "ZeroFlip Keyboard"      > strings/0x409/product
+echo "${serial^^}"    > strings/0x409/serialnumber
+echo "$manufacturer"  > strings/0x409/manufacturer
+echo "$product"       > strings/0x409/product
 
 mkdir -p configs/c.1/strings/0x409
 echo "HID keyboard" > configs/c.1/strings/0x409/configuration

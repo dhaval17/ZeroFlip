@@ -168,9 +168,15 @@ badusb_status() {
     zf_warn "Autostart   : off (set up the gadget again after each reboot)"
   fi
 
-  local t
+  local t id
   t="$(badusb_get_target)"
   zf_info "Target OS   : $t ($(badusb_target_desc "$t"))"
+  id="$(badusb_get_identity)"
+  zf_info "USB identity: $id ($(badusb_identity_field "$id" VENDOR_ID):$(badusb_identity_field "$id" PRODUCT_ID))"
+  if [[ -d $gad ]]; then
+    zf_info "  advertising: $(cat "$gad/strings/0x409/product" 2>/dev/null) \
+serial $(cat "$gad/strings/0x409/serialnumber" 2>/dev/null)"
+  fi
 }
 
 # --- target OS -------------------------------------------------------------
@@ -263,6 +269,76 @@ badusb_payloads() {
   ls "$ZF_ROOT"/badusb/payloads/*.txt \
      "$ZF_ROOT"/badusb/payloads/any/*.txt \
      "$ZF_ROOT/badusb/payloads/$t"/*.txt 2>/dev/null | sort
+}
+
+# --- USB identity ----------------------------------------------------------
+# Which keyboard the host thinks it has. Remembered next to the target.
+ZF_IDENTITY_FILE="$ZF_TARGET_DIR/badusb-identity"
+ZF_IDENTITY_DEFAULT=zeroflip
+
+badusb_identities() {
+  local f
+  for f in "$ZF_ROOT"/badusb/identities/*.conf; do
+    [[ -e $f ]] || continue
+    printf '%s\n' "$(basename "$f" .conf)"
+  done
+}
+
+badusb_get_identity() {
+  local id=""
+  if [[ -f $ZF_IDENTITY_FILE ]]; then
+    id="$(tr -d '[:space:]' < "$ZF_IDENTITY_FILE" 2>/dev/null || true)"
+  fi
+  if [[ -z $id ]] || ! [[ -r "$ZF_ROOT/badusb/identities/$id.conf" ]]; then
+    id="$ZF_IDENTITY_DEFAULT"
+  fi
+  printf '%s\n' "$id"
+}
+
+badusb_identity_field() {  # identity, key
+  sed -n "s/^$2=\(.*\)$/\1/p" "$ZF_ROOT/badusb/identities/$1.conf" 2>/dev/null
+}
+
+badusb_choose_identity() {
+  local names cur sel i vid pid
+  mapfile -t names < <(badusb_identities)
+  cur="$(badusb_get_identity)"
+  echo
+  zf_info "The USB identity is what the host thinks it has plugged in. A host"
+  zf_info "that does not recognise the ids may not work out what the device is."
+  echo
+  for i in "${!names[@]}"; do
+    vid="$(badusb_identity_field "${names[$i]}" VENDOR_ID)"
+    pid="$(badusb_identity_field "${names[$i]}" PRODUCT_ID)"
+    if [[ ${names[$i]} == "$cur" ]]; then
+      printf "   %s%2d%s) %s%-14s%s %s:%s  %s %s(current)%s\n" \
+        "$ZF_C_CYAN" $((i + 1)) "$ZF_C_RESET" "$ZF_C_BOLD" "${names[$i]}" \
+        "$ZF_C_RESET" "${vid#0x}" "${pid#0x}" \
+        "$(badusb_identity_field "${names[$i]}" DESCRIPTION)" \
+        "$ZF_C_GREEN" "$ZF_C_RESET"
+    else
+      printf "   %s%2d%s) %-14s %s:%s  %s\n" \
+        "$ZF_C_CYAN" $((i + 1)) "$ZF_C_RESET" "${names[$i]}" \
+        "${vid#0x}" "${pid#0x}" \
+        "$(badusb_identity_field "${names[$i]}" DESCRIPTION)"
+    fi
+  done
+  echo
+  zf_info "Copy identities/template.conf to add one of your own."
+  echo
+  read -rp "  Pick an identity (number, b=back): " sel || return
+  [[ $sel == b || $sel == B ]] && return
+  [[ $sel =~ ^[0-9]+$ ]] || { zf_err "Not a number."; zf_pause; return; }
+  i=$((sel - 1))
+  ((i >= 0 && i < ${#names[@]})) || { zf_err "Out of range."; zf_pause; return; }
+
+  mkdir -p "$ZF_TARGET_DIR"
+  printf '%s\n' "${names[$i]}" > "$ZF_IDENTITY_FILE"
+  zf_ok "USB identity set to ${names[$i]}."
+  zf_warn "The gadget advertises its identity when it is created, so this takes"
+  zf_warn "effect after 'Remove USB keyboard gadget' then 'Set up USB keyboard"
+  zf_warn "gadget' - or after a reboot if autostart is on."
+  zf_pause
 }
 
 # Presets: a saved target + payload, fired in one keypress.
@@ -410,13 +486,15 @@ badusb_menu() {
 MENU
     printf "   %s6)%s  Target OS                                %s[%s]%s\n" \
       "$ZF_C_RESET" "$ZF_C_RESET" "$ZF_C_BOLD" "$(badusb_get_target)" "$ZF_C_RESET"
+    printf "   %s7)%s  USB identity                             %s[%s]%s\n" \
+      "$ZF_C_RESET" "$ZF_C_RESET" "$ZF_C_BOLD" "$(badusb_get_identity)" "$ZF_C_RESET"
     cat <<'MENU'
-   7)  Presets                                 (fire a saved target + payload)
-   8)  Create a payload                        (guided; writes a new payload)
-   9)  Dry-run a payload                       (safe - just prints keystrokes)
-  10)  Play a payload to the target            (LIVE keystrokes)
-  11)  View send log                           (what was played, and when)
-  12)  Run module self-tests
+   8)  Presets                                 (fire a saved target + payload)
+   9)  Create a payload                        (guided; writes a new payload)
+  10)  Dry-run a payload                       (safe - just prints keystrokes)
+  11)  Play a payload to the target            (LIVE keystrokes)
+  12)  View send log                           (what was played, and when)
+  13)  Run module self-tests
    b)  Back
 
 MENU
@@ -428,15 +506,16 @@ MENU
       4) badusb_autostart ;;
       5) echo; badusb_status; zf_pause ;;
       6) badusb_choose_target ;;
-      7) badusb_presets ;;
-      8) echo
+      7) badusb_choose_identity ;;
+      8) badusb_presets ;;
+      9) echo
          ( cd "$d" && python3 builder.py --wizard \
              --default-target "$(badusb_get_target)" ) || true
          zf_pause ;;
-      9) badusb_pick dry ;;
-      10) badusb_pick live ;;
-      11) echo; ( cd "$d" && python3 zeroflip_badusb.py --show-log 20 ); zf_pause ;;
-      12) echo; ( cd "$d" && python3 -m unittest discover -s tests ) || zf_err "Tests failed."; zf_pause ;;
+      10) badusb_pick dry ;;
+      11) badusb_pick live ;;
+      12) echo; ( cd "$d" && python3 zeroflip_badusb.py --show-log 20 ); zf_pause ;;
+      13) echo; ( cd "$d" && python3 -m unittest discover -s tests ) || zf_err "Tests failed."; zf_pause ;;
       b | B | q | Q) return 0 ;;
       *) ;;
     esac
