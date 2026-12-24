@@ -1,3 +1,5 @@
+REM NAME: Select all and copy
+REM DESCRIPTION: Demonstrates MOD: Ctrl on Linux/Windows, Command on macOS
 REM Portable demo of the MOD command: selects all and copies, using the
 REM target's own modifier - Ctrl on Linux and Windows, Command on macOS.
 REM Harmless: it only touches the clipboard of the focused window.

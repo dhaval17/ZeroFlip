@@ -84,6 +84,10 @@ Options:
 | `--key-delay MS` | Milliseconds between typed characters (default `0`). |
 | `--wait SECONDS` | How long to wait for the host to configure the keyboard (default `10`, `0` skips). |
 | `--caps-lock` | `auto` (default) fixes Caps Lock if the host reports it on; `ignore` leaves it. |
+| `--show-log [N]` | Print the last N send-log entries (default 20) and exit. |
+| `--log PATH` | Send log to append to (default `/var/log/zeroflip/badusb.log`). |
+| `--no-log` | Do not record this run. |
+| `--describe-payloads FILE…` | Print `path⇥name⇥description` per payload; used by the menu. |
 
 ## Typing reliably on a real target
 
@@ -135,6 +139,39 @@ differently (KDE and XFCE differ from GNOME), edit `TERMINAL` in
 behaviour but are untested, so treat their `TERMINAL` and `LAUNCHER` timings as a
 starting point — check them with `--dry-run` first, and lengthen the `DELAY` steps
 if the target is slow to open its launcher.
+
+## Naming payloads
+
+A payload can describe itself with a header, and the menu shows that instead of a
+bare file name:
+
+```
+REM NAME: Terminal hello
+REM DESCRIPTION: Opens a terminal on any target and echoes a message
+REM AUTHOR: someone
+```
+
+They are ordinary `REM` comments, so the payload stays valid DuckyScript. The
+header ends at the first real command — a `REM` further down is just a comment and
+cannot rename the payload. Without a header the picker falls back to the file name.
+
+## Send log
+
+Every live run is appended to `/var/log/zeroflip/badusb.log`, one JSON object per
+line, so there is a record of what this device sent and when — useful for
+accounting for authorized testing afterwards. Read it from the menu
+(**View send log**) or with `--show-log`:
+
+```
+2026-01-01T12:00:00+0000  completed macos   payloads/any/demo_hello.txt  (9fc1ab6109c0, 42 events)
+```
+
+Each entry records the payload's path, a short hash of its contents, the target,
+layout, event count, how the run ended (`completed`, `cancelled`, `failed`), the
+device and the invoking user. It deliberately **never records the keystrokes**: a
+payload's text can be sensitive, and writing it to disk would make this a
+keylogger. The hash is enough to prove which version of a payload ran. Turn
+logging off for a run with `--no-log`, or point it elsewhere with `--log`.
 
 ### Portable payloads
 
@@ -188,7 +225,9 @@ ENTER
 badusb/
   zeroflip_badusb.py   player CLI (compile a payload, send it to the device)
   duckyscript.py       payload -> HID events compiler (pure Python, testable)
-  hid.py               HID report builder + device writer
+  hid.py               HID report builder, device writer, LED report reader
+  meta.py              payload NAME/DESCRIPTION header parser
+  sendlog.py           audit log of what was played, and when
   keymaps/us.py        US keyboard layout (chars, named keys, modifiers)
   targets/             per-OS profiles: linux, windows, macos
   setup_gadget.sh      create the USB HID keyboard gadget (run as root)

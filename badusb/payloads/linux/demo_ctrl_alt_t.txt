@@ -1,3 +1,5 @@
+REM NAME: Terminal via Ctrl+Alt+T
+REM DESCRIPTION: For desktops where Ctrl+Alt+T opens a terminal directly
 REM Linux demo for desktops where Ctrl+Alt+T opens a terminal directly
 REM (GNOME, Cinnamon, XFCE and others), instead of the Activities search that
 REM the linux target profile's TERMINAL uses. Handy if TERMINAL does not work

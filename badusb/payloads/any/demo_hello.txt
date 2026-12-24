@@ -1,3 +1,5 @@
+REM NAME: Hello
+REM DESCRIPTION: Types a greeting wherever the cursor already is
 REM ZeroFlip BadUSB demo payload.
 REM Types a short greeting wherever the cursor happens to be. Harmless:
 REM open a text editor on the target first, then play this.

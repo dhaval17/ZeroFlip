@@ -276,11 +276,28 @@ badusb_pick() {
     return
   fi
 
+  # Label each payload with the name/description from its header, falling back
+  # to the file name when a payload has no header.
+  local names=() descs=() _p _n _dsc
+  while IFS=$'\t' read -r _p _n _dsc; do
+    names+=("$_n"); descs+=("$_dsc")
+  done < <(cd "$d" && python3 zeroflip_badusb.py --describe-payloads "${files[@]}" 2>/dev/null)
+
   echo
   zf_info "Payloads for target '$t' (portable ones first):"
   for i in "${!files[@]}"; do
     label="$(basename "$(dirname "${files[$i]}")")/$(basename "${files[$i]}")"
-    printf "   %s%2d%s) %s\n" "$ZF_C_CYAN" $((i + 1)) "$ZF_C_RESET" "$label"
+    if ((${#names[@]} == ${#files[@]})) && [[ -n ${names[$i]} ]]; then
+      printf "   %s%2d%s) %s%s%s  %s(%s)%s\n" \
+        "$ZF_C_CYAN" $((i + 1)) "$ZF_C_RESET" \
+        "$ZF_C_BOLD" "${names[$i]}" "$ZF_C_RESET" \
+        "$ZF_C_DIM" "$label" "$ZF_C_RESET"
+      if [[ -n ${descs[$i]} ]]; then
+        printf "       %s%s%s\n" "$ZF_C_DIM" "${descs[$i]}" "$ZF_C_RESET"
+      fi
+    else
+      printf "   %s%2d%s) %s\n" "$ZF_C_CYAN" $((i + 1)) "$ZF_C_RESET" "$label"
+    fi
   done
   echo
 
@@ -334,7 +351,8 @@ MENU
     cat <<'MENU'
    7)  Dry-run a payload                       (safe - just prints keystrokes)
    8)  Play a payload to the target            (LIVE keystrokes)
-   9)  Run module self-tests
+   9)  View send log                           (what was played, and when)
+  10)  Run module self-tests
    b)  Back
 
 MENU
@@ -348,7 +366,8 @@ MENU
       6) badusb_choose_target ;;
       7) badusb_pick dry ;;
       8) badusb_pick live ;;
-      9) echo; ( cd "$d" && python3 -m unittest discover -s tests ) || zf_err "Tests failed."; zf_pause ;;
+      9) echo; ( cd "$d" && python3 zeroflip_badusb.py --show-log 20 ); zf_pause ;;
+      10) echo; ( cd "$d" && python3 -m unittest discover -s tests ) || zf_err "Tests failed."; zf_pause ;;
       b | B | q | Q) return 0 ;;
       *) ;;
     esac

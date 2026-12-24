@@ -1,3 +1,5 @@
+REM NAME: TextEdit hello
+REM DESCRIPTION: Opens TextEdit from Spotlight and types into a new document
 REM macOS demo: open TextEdit from Spotlight and type a message.
 REM Harmless - it types into a new, unsaved document.
 REM Only run this against a computer you own or are authorized to test.

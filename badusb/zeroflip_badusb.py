@@ -21,6 +21,9 @@ Before typing it waits for the host to actually configure the keyboard, and
 checks the Caps Lock state the host reports - with Caps Lock on, every letter
 would otherwise come out inverted. If a target drops keystrokes, slow the
 typing down with --key-delay.
+
+Every live run is recorded in a send log (which payload, when, and how it
+ended - never the keystrokes). Read it back with --show-log.
 """
 import argparse
 import importlib
@@ -30,8 +33,10 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import sendlog  # noqa: E402
 from duckyscript import compile_script, DuckyError  # noqa: E402
 from hid import HIDKeyboard, decode_leds  # noqa: E402
+from meta import read_metadata  # noqa: E402
 
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -144,6 +149,15 @@ def main(argv=None):
                         % ", ".join(list_targets()))
     p.add_argument("--list-targets", action="store_true",
                    help="list the available target OS profiles and exit")
+    p.add_argument("--describe-payloads", nargs="+", metavar="FILE",
+                   help="print 'path<TAB>name<TAB>description' for each payload "
+                        "and exit; used by the ZeroFlip menu to label the picker")
+    p.add_argument("--show-log", nargs="?", type=int, const=20, metavar="N",
+                   help="print the last N send-log entries (default 20) and exit")
+    p.add_argument("--log", default=sendlog.DEFAULT_PATH, metavar="PATH",
+                   help="send log to append to (default: %s)" % sendlog.DEFAULT_PATH)
+    p.add_argument("--no-log", action="store_true",
+                   help="do not record this run in the send log")
     p.add_argument("--start-delay", type=float, default=1.0,
                    help="seconds to wait before typing (default: 1.0)")
     p.add_argument("--key-delay", type=int, default=0, metavar="MS",
@@ -167,8 +181,27 @@ def main(argv=None):
             print("%-8s %s" % (name, getattr(prof, "DESCRIPTION", "")))
         return 0
 
+    if args.describe_payloads:
+        for path in args.describe_payloads:
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    info = read_metadata(f.read())
+            except OSError:
+                info = {}
+            print("%s\t%s\t%s" % (path, info.get("name", ""),
+                                  info.get("description", "")))
+        return 0
+
+    if args.show_log is not None:
+        entries = sendlog.read_entries(args.log, args.show_log)
+        if not entries:
+            print("no entries in %s" % args.log)
+        for entry in entries:
+            print(sendlog.describe_entry(entry))
+        return 0
+
     if not args.payload:
-        p.error("a payload is required (or use --list-targets)")
+        p.error("a payload is required (or use --list-targets / --show-log)")
 
     keymap = load_keymap(args.layout)
     target = load_target(args.target) if args.target else None
@@ -216,15 +249,32 @@ def main(argv=None):
                 time.sleep(0.2)
                 restore_caps = True
 
+        status = "completed"
         try:
             for ev in events:
                 if ev[0] == "delay":
                     time.sleep(ev[1] / 1000.0)
                 else:
                     kbd.tap(ev[1], ev[2])
+        except KeyboardInterrupt:
+            status = "cancelled"
+            raise
+        except Exception:
+            status = "failed"
+            raise
         finally:
             if restore_caps:
                 kbd.tap(0, [keymap.NAMED["CAPSLOCK"]])  # leave it as we found it
+            if not args.no_log:
+                entry = sendlog.make_entry(
+                    payload=args.payload, text=text, status=status,
+                    target=args.target, layout=args.layout, events=len(events),
+                    device=args.device,
+                    user=os.environ.get("SUDO_USER") or os.environ.get("USER", ""),
+                )
+                if not sendlog.append(entry, args.log):
+                    print("note: could not write the send log at %s" % args.log,
+                          file=sys.stderr)
     return 0
 
 

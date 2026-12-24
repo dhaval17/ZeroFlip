@@ -1,3 +1,5 @@
+REM NAME: Notepad hello
+REM DESCRIPTION: Opens Notepad from Win+R and types into a new document
 REM Windows demo: open Notepad from the Win+R run box and type a message.
 REM Harmless - it types into a new, empty, unsaved document.
 REM Only run this against a computer you own or are authorized to test.

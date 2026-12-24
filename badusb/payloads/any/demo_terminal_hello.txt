@@ -1,3 +1,5 @@
+REM NAME: Terminal hello
+REM DESCRIPTION: Opens a terminal on any target and echoes a message
 REM Portable demo: open a terminal on the target and echo a message.
 REM TERMINAL expands per target OS - Activities search on Linux, Win+R and
 REM PowerShell on Windows, Spotlight and Terminal.app on macOS - so this one
