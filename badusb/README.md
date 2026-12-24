@@ -174,6 +174,13 @@ Two things it decides for you:
 
 `builder.py` also has `--list-apps TARGET` for scripting.
 
+**Payloads you create stay on your own device.** They are written alongside the
+demos but are deliberately not tracked by git, so they are never committed by
+accident and never travel to anyone else's ZeroFlip — each device builds up its
+own set. The flip side is that they are not backed up either: copy them off
+yourself if you would mind losing them. Only the `demo_*` payloads ship with the
+project, and only those are held to having a description.
+
 ## Naming payloads
 
 A payload can describe itself with a header, and the menu shows that instead of a

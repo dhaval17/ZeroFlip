@@ -19,6 +19,12 @@ dist/
 captures/
 *.local.*
 
+# Payloads you create stay on your own device. Only the demos that ship with
+# ZeroFlip are tracked, so a payload made with the builder is never committed
+# by accident, and nobody else's device gets yours.
+badusb/payloads/**/*.txt
+!badusb/payloads/**/demo_*.txt
+
 # Editors and OS
 .vscode/
 .idea/

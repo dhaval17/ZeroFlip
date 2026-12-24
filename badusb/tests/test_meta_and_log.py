@@ -59,11 +59,17 @@ class MetadataTests(unittest.TestCase):
         self.assertEqual(display_name("STRING a", "demo.txt"), "demo.txt")
         self.assertEqual(display_name("REM NAME: Hi", "demo.txt"), "Hi")
 
-    def test_every_shipped_payload_has_a_name_and_description(self):
+    def test_shipped_demos_have_a_name_and_description(self):
+        """Only the demos that ship with ZeroFlip are held to this.
+
+        Payloads you create with the builder live alongside them and are your
+        own: a description is optional there, so this must not fail the self
+        tests just because one of yours leaves it blank.
+        """
         checked = 0
         for root, _dirs, files in os.walk(PAYLOAD_DIR):
             for fn in sorted(files):
-                if not fn.endswith(".txt"):
+                if not (fn.startswith("demo_") and fn.endswith(".txt")):
                     continue
                 with open(os.path.join(root, fn), encoding="utf-8") as f:
                     info = read_metadata(f.read())
@@ -71,7 +77,13 @@ class MetadataTests(unittest.TestCase):
                 self.assertTrue(info.get("name"), "%s has no NAME" % rel)
                 self.assertTrue(info.get("description"), "%s has no DESCRIPTION" % rel)
                 checked += 1
-        self.assertGreater(checked, 0, "no payloads were checked")
+        self.assertGreater(checked, 0, "no demo payloads were checked")
+
+    def test_a_payload_without_a_description_is_still_valid(self):
+        # What the builder writes when the description is left blank.
+        info = read_metadata("REM NAME: Mine\nSTRING hi")
+        self.assertEqual(info["name"], "Mine")
+        self.assertNotIn("description", info)
 
 
 class SendLogTests(unittest.TestCase):
