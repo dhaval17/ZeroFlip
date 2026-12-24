@@ -15,18 +15,44 @@ dist/
 *.elf
 *.map
 
-# Device captures and local data (may hold personal keys or card dumps)
+# Credentials and private keys
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+id_rsa*
+id_ecdsa*
+id_ed25519*
+
+# Device captures and local data (may hold personal keys or card dumps),
+# wherever they are saved. To ship a sample, allow it by name below its rule.
 captures/
 *.local.*
+*.nfc
+*.rfid
+*.sub
+*.ibtn
+*.pcap
+*.pcapng
 
 # Payloads you create stay on your own device. Only the demos that ship with
 # ZeroFlip are tracked, so a payload made with the builder is never committed
-# by accident, and nobody else's device gets yours.
+# by accident, and nobody else's device gets yours. The demos are listed by
+# name because a payload you call "Demo ..." is also saved as demo_*.txt; a new
+# demo needs a line here.
 badusb/payloads/**/*.txt
-!badusb/payloads/**/demo_*.txt
+!badusb/payloads/any/demo_hello.txt
+!badusb/payloads/any/demo_select_all_copy.txt
+!badusb/payloads/any/demo_terminal_hello.txt
+!badusb/payloads/linux/demo_ctrl_alt_t.txt
+!badusb/payloads/macos/demo_textedit_hello.txt
+!badusb/payloads/windows/demo_notepad_hello.txt
 
-# IR remotes you capture stay on your device; only the demo ships.
-ir/remotes/*.ir
+# IR remotes you capture stay on your device: any .ir file wherever it is saved,
+# and anything at all in remotes/. Only the demo ships.
+*.ir
+ir/remotes/*
 !ir/remotes/demo.ir
 
 # USB identities you add stay on your device, unless they are shipped ones.

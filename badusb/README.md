@@ -65,10 +65,10 @@ against a payload.
 
 ```bash
 # See what a payload would do, without any device (works on any machine):
-./zeroflip_badusb.py --dry-run payloads/demo_hello.txt
+./zeroflip_badusb.py --dry-run payloads/any/demo_hello.txt
 
 # Type it for real into the connected host:
-sudo ./zeroflip_badusb.py payloads/demo_hello.txt
+sudo ./zeroflip_badusb.py payloads/any/demo_hello.txt
 ```
 
 Options:
