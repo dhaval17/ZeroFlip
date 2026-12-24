@@ -151,26 +151,8 @@ Every USB device tells the host who it is: a vendor id, a product id, and some
 strings. ZeroFlip's default is honest about being a gadget rather than a product,
 which some hosts report as a generic or composite device rather than naming it.
 
-**BadUSB → USB identity** picks which one to advertise. The gadget sends its
-identity when it is created, so a change takes effect after **Remove USB keyboard
-gadget** then **Set up USB keyboard gadget**, or after a reboot with autostart on.
-
-To look like a keyboard a host already knows, copy
-[`identities/template.conf`](identities/template.conf) and fill in the ids of a
-keyboard you own, read from a machine it is plugged into:
-
-```bash
-lsusb | grep -i keyboard
-# Bus 001 Device 003: ID 05ac:029c Apple, Inc. Magic Keyboard
-#                        ^^^^ ^^^^  ->  VENDOR_ID=0x05ac  PRODUCT_ID=0x029c
-```
-
-Changing the identity does not affect how payloads type: only the descriptors the
-host reads when the device is enumerated change, while the HID report descriptor
-and `/dev/hidg0` stay as they were.
-
-A few identities ship with ZeroFlip, because they carry only public,
-model-level ids and save everyone the lookup:
+Three identities ship with ZeroFlip. They carry only public, model-level ids, so
+they identify a product rather than any particular unit:
 
 | Identity | Ids | Presents as |
 | --- | --- | --- |
@@ -178,14 +160,75 @@ model-level ids and save everyone the lookup:
 | `generic-keyboard` | `1c4f:0002` | SIGMACHIP / USB Keyboard — an unbranded keyboard |
 | `magic-keyboard` | `05ac:029c` | Apple Inc. / Magic Keyboard |
 
-Identities **you** add are not tracked by git — they stay on your device, like
-the payloads you create. None of them carries a serial copied from real
-hardware: a cloned serial would claim to be one specific unit and could collide
-with it on a host, so ZeroFlip always advertises its own.
+**BadUSB → USB identity** picks which one to advertise. The gadget sends its
+identity when it is created, so a change takes effect after **Remove USB keyboard
+gadget** then **Set up USB keyboard gadget**, or after a reboot with autostart on.
 
-Ids identify a product, so a device advertising another vendor's ids is claiming
-to be their hardware: normal for a test device of your own, but don't ship or
-sell anything carrying ids you weren't allocated.
+Changing the identity does not affect how payloads type: only the descriptors the
+host reads when the device is enumerated change, while the HID report descriptor
+and `/dev/hidg0` stay as they were.
+
+### Creating your own identity
+
+**1. Read the ids from a keyboard you own.** Plug it into a Linux machine and
+list what every USB device says about *itself*:
+
+```bash
+for d in /sys/bus/usb/devices/*/; do
+  [ -r "$d/product" ] || continue
+  printf '%s  %s:%s  %s / %s  (v%s)\n' "$(basename "$d")" \
+    "$(cat "$d/idVendor")" "$(cat "$d/idProduct")" \
+    "$(cat "$d/manufacturer" 2>/dev/null)" "$(cat "$d/product")" \
+    "$(cat "$d/bcdDevice")"
+done
+```
+
+Use this rather than `lsusb` alone. `lsusb` looks the ids up in the `usb.ids`
+database and prints *that* name, which is often not what the device reports: the
+ids in `generic-keyboard` are listed there under a far more specific name than
+`SIGMACHIP / USB Keyboard`. Copy what the hardware says.
+
+**2. Copy the template and fill it in.** On the Pi:
+
+```bash
+cd ~/ZeroFlip/badusb/identities
+cp template.conf my-keyboard.conf
+```
+
+The file name is the name shown in the menu, so pick something recognisable.
+
+| Key | Meaning |
+| --- | --- |
+| `DESCRIPTION` | One line, shown beside the name in the menu |
+| `VENDOR_ID` | `0x` plus four hex digits, e.g. `0x05ac` |
+| `PRODUCT_ID` | Likewise, e.g. `0x029c` |
+| `MANUFACTURER` | String the host displays |
+| `PRODUCT` | String the host displays |
+| `BCD_DEVICE` | Optional device version, default `0x0100` |
+
+**3. Select it** under **BadUSB → USB identity**, then recreate the gadget as
+above. **Gadget status** shows which identity is active and what is being
+advertised.
+
+**4. Check it parses** with **Run module self-tests**, which validates every
+identity file — required keys, four-digit hex ids, ASCII strings. A typo caught
+there is much easier to understand than a host quietly refusing to enumerate.
+
+Identities **you** add are not tracked by git — they stay on your device, like
+the payloads you create.
+
+### Two things not to copy
+
+**The serial.** None of the shipped identities carries one taken from real
+hardware, and yours shouldn't either: a cloned serial claims to be one specific
+unit and can collide with the real one on a host that has met both. ZeroFlip
+always advertises its own, derived from this Pi.
+
+**Someone else's allocation, into a product.** Ids identify a product, so a
+device advertising another vendor's ids is claiming to be their hardware. That is
+normal for a test device of your own — it is what makes a host treat it as a
+known keyboard — but don't ship or sell anything carrying ids you weren't
+allocated.
 
 ### If a host cannot work out what it is
 
