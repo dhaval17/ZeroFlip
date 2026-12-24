@@ -1,7 +1,10 @@
 """Tests for the guided payload builder."""
+import io
 import os
 import sys
 import unittest
+from contextlib import redirect_stdout
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -9,8 +12,10 @@ import keymaps.us as us  # noqa: E402
 import targets.linux as t_linux  # noqa: E402
 import targets.macos as t_macos  # noqa: E402
 import targets.windows as t_windows  # noqa: E402
+import builder  # noqa: E402
 from builder import (  # noqa: E402
-    build_payload, slugify, payload_dir, check, list_targets, PAYLOAD_ROOT,
+    BACK, Cancelled, build_payload, slugify, payload_dir, check, list_targets,
+    PAYLOAD_ROOT, _ask, _ask_choice, wizard,
 )
 from duckyscript import DuckyError  # noqa: E402
 from meta import read_metadata  # noqa: E402
@@ -135,6 +140,79 @@ class ProfileAppsTests(unittest.TestCase):
                 for ch in launcher:
                     self.assertIn(ch, us.CHARS,
                                   "%s: %r" % (prof.__name__, launcher))
+
+
+class NavigationTests(unittest.TestCase):
+    """You must always be able to get out of the wizard without saving."""
+
+    OPTIONS = [("one", ""), ("two", "")]
+
+    def _choice(self, answers):
+        with mock.patch("builtins.input", side_effect=answers), \
+                redirect_stdout(io.StringIO()):
+            return _ask_choice("Pick", self.OPTIONS, 0)
+
+    def test_b_steps_back(self):
+        self.assertIs(self._choice(["b"]), BACK)
+
+    def test_back_word_also_steps_back(self):
+        self.assertIs(self._choice(["back"]), BACK)
+
+    def test_back_is_case_insensitive(self):
+        self.assertIs(self._choice(["B"]), BACK)
+
+    def test_a_number_still_picks(self):
+        self.assertEqual(self._choice(["2"]), 1)
+
+    def test_empty_takes_the_default(self):
+        self.assertEqual(self._choice([""]), 0)
+
+    def test_bad_input_reasks(self):
+        self.assertEqual(self._choice(["nonsense", "1"]), 0)
+
+    def test_ctrl_d_cancels(self):
+        with mock.patch("builtins.input", side_effect=EOFError), \
+                self.assertRaises(Cancelled):
+            _ask("Anything")
+
+    def test_ctrl_c_cancels(self):
+        with mock.patch("builtins.input", side_effect=KeyboardInterrupt), \
+                self.assertRaises(Cancelled):
+            _ask("Anything")
+
+    def test_back_at_the_first_question_leaves_the_wizard(self):
+        with mock.patch("builtins.input", side_effect=["b"]), \
+                redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(wizard("linux"), 0)
+        self.assertNotIn("Saved", out.getvalue())
+
+    def test_back_from_the_app_list_returns_to_the_target_list(self):
+        # target -> b (back) -> target again -> b again -> out of the wizard.
+        # Only the target list offers "back to the menu", so counting it counts
+        # how many times we were asked for the target. (A mocked input() does
+        # not emit its prompt, so the printed option list is what to assert on.)
+        with mock.patch("builtins.input", side_effect=["1", "b", "b"]), \
+                redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(wizard("linux"), 0)
+        self.assertEqual(out.getvalue().count("back to the menu"), 2)
+
+    def test_cancelling_midway_saves_nothing(self):
+        with mock.patch("builtins.input",
+                        side_effect=["1", "1", KeyboardInterrupt]), \
+                redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(wizard("linux"), 0)
+        self.assertIn("nothing was saved", out.getvalue().lower())
+        self.assertNotIn("Saved /", out.getvalue())
+
+    def test_declining_the_save_writes_nothing(self):
+        before = sorted(os.listdir(os.path.join(PAYLOAD_ROOT, "any")))
+        answers = ["1", "1", "hello", "y", "0", "Nav test", "desc", "n"]
+        with mock.patch("builtins.input", side_effect=answers), \
+                redirect_stdout(io.StringIO()) as out:
+            wizard("linux")
+        self.assertIn("Nothing was saved", out.getvalue())
+        self.assertEqual(sorted(os.listdir(os.path.join(PAYLOAD_ROOT, "any"))),
+                         before)
 
 
 if __name__ == "__main__":

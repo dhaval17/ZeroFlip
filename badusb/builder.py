@@ -99,12 +99,21 @@ def check(text, target_name):
 
 # --- interactive wizard ----------------------------------------------------
 
+class Cancelled(Exception):
+    """The user left the wizard without saving."""
+
+
+# Returned by a prompt when the user asked to step back.
+BACK = object()
+
+
 def _ask(prompt, default=""):
+    """Ask for a line. Ctrl-D or Ctrl-C leaves the wizard."""
     suffix = " [%s]" % default if default else ""
     try:
         answer = input("  %s%s: " % (prompt, suffix)).strip()
-    except EOFError:
-        return default
+    except (EOFError, KeyboardInterrupt):
+        raise Cancelled()
     return answer or default
 
 
@@ -124,19 +133,26 @@ def _ask_yes(prompt, default=True):
     return answer.startswith("y")
 
 
-def _ask_choice(prompt, options, default_index=0):
-    """options: list of (label, note). Returns the chosen index."""
+def _ask_choice(prompt, options, default_index=0, back_label="back"):
+    """Ask the user to pick from (label, note) options.
+
+    Returns the chosen index, or BACK if they typed b - so every list in the
+    wizard can be stepped out of, the same way the rest of the menu works.
+    """
     print()
     for i, (label, note) in enumerate(options):
         marker = " (default)" if i == default_index else ""
         print("   %2d) %-18s %s%s" % (i + 1, label, note, marker))
+    print("    b) %s" % back_label)
     print()
     while True:
         raw = _ask(prompt, str(default_index + 1))
+        if raw.strip().lower() in ("b", "back"):
+            return BACK
         try:
             index = int(raw) - 1
         except ValueError:
-            print("  Enter a number.")
+            print("  Enter a number, or b to go %s." % back_label)
             continue
         if 0 <= index < len(options):
             return index
@@ -144,53 +160,89 @@ def _ask_choice(prompt, options, default_index=0):
 
 
 def wizard(default_target=None):
+    """Run the wizard, returning an exit status. Never raises Cancelled."""
+    try:
+        return _wizard(default_target)
+    except Cancelled:
+        print()
+        print("  Left the payload builder; nothing was saved.")
+        return 0
+
+
+def _wizard(default_target=None):
     targets = list_targets()
     print()
     print("  Create a payload")
     print("  ----------------")
+    print("  b goes back a step; Ctrl-C leaves without saving.")
 
-    # 1. Which machine is this payload for?
     default_index = targets.index(default_target) if default_target in targets else 0
-    options = []
-    for name in targets:
-        options.append((name, getattr(load_target(name), "DESCRIPTION", "")))
-    target_name = targets[_ask_choice("Target OS", options, default_index)]
-    target = load_target(target_name)
+    target_options = [(name, getattr(load_target(name), "DESCRIPTION", ""))
+                      for name in targets]
 
-    # 2. Which application should it open?
-    apps = list(getattr(target, "APPS", []))
-    terminal_app = getattr(target, "TERMINAL_APP", None)
-    app_options = [("(none)", "type wherever the cursor already is")]
-    app_options += [(label, "opens via the %s launcher" % target_name)
-                    for label, _ in apps]
-    app_options.append(("(other)", "name an application yourself"))
-
-    choice = _ask_choice("Application to open", app_options, 0)
+    target_name = targets[default_index]
     app = None
     use_terminal = False
-    if choice == len(app_options) - 1:
-        app = _ask("Application name to type into the launcher")
-        app = app or None
-    elif choice > 0:
-        label, launcher_text = apps[choice - 1]
-        if terminal_app and label == terminal_app:
-            use_terminal = True  # portable: works on every target
-        else:
-            app = launcher_text
-
-    # 3. What to type, and how.
-    print()
-    text = _ask("Text to type (leave empty for none)")
-    press_enter = _ask_yes("Press Enter after it", True) if text else False
-    key_delay = _ask_int("Milliseconds between characters (0 = as fast as possible)", 0)
+    text = ""
+    press_enter = False
+    key_delay = 0
     open_delay = 2500
-    if app and not use_terminal:
-        open_delay = _ask_int("Milliseconds to wait for the application to open", 2500)
+    name = "New payload"
+    description = ""
 
-    # 4. Name it.
-    print()
-    name = _ask("Name", "New payload")
-    description = _ask("Description", "")
+    # Walked as steps rather than straight through, so "b" can step back - and
+    # "b" at the first question returns to the menu.
+    step = 0
+    while step < 4:
+        if step == 0:
+            choice = _ask_choice("Target OS", target_options, default_index,
+                                 back_label="back to the menu")
+            if choice is BACK:
+                return 0
+            target_name = targets[choice]
+            step = 1
+
+        elif step == 1:
+            target = load_target(target_name)
+            apps = list(getattr(target, "APPS", []))
+            terminal_app = getattr(target, "TERMINAL_APP", None)
+            app_options = [("(none)", "type wherever the cursor already is")]
+            app_options += [(label, "opens via the %s launcher" % target_name)
+                            for label, _ in apps]
+            app_options.append(("(other)", "name an application yourself"))
+
+            choice = _ask_choice("Application to open", app_options, 0)
+            if choice is BACK:
+                step = 0
+                continue
+            app = None
+            use_terminal = False
+            if choice == len(app_options) - 1:
+                app = _ask("Application name to type into the launcher") or None
+            elif choice > 0:
+                label, launcher_text = apps[choice - 1]
+                if terminal_app and label == terminal_app:
+                    use_terminal = True  # portable: works on every target
+                else:
+                    app = launcher_text
+            step = 2
+
+        elif step == 2:
+            print()
+            text = _ask("Text to type (leave empty for none)")
+            press_enter = _ask_yes("Press Enter after it", True) if text else False
+            key_delay = _ask_int(
+                "Milliseconds between characters (0 = as fast as possible)", 0)
+            if app and not use_terminal:
+                open_delay = _ask_int(
+                    "Milliseconds to wait for the application to open", 2500)
+            step = 3
+
+        else:
+            print()
+            name = _ask("Name", "New payload")
+            description = _ask("Description", "")
+            step = 4
 
     text_out = build_payload(
         name=name, description=description, text=text, app=app,

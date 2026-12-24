@@ -156,7 +156,13 @@ slow to open its run box.
 4. **Name and description** for the header.
 
 It then shows the payload it would write, with its keystroke count, and saves it
-only once you agree. Two things it decides for you:
+only once you agree.
+
+You can leave at any point: `b` steps back a question — and `b` at the first
+question returns to the menu — while Ctrl-C or Ctrl-D leaves immediately.
+Nothing is written unless you confirm the save.
+
+Two things it decides for you:
 
 - Choosing the target's own terminal emits the portable `TERMINAL` command rather
   than `LAUNCHER Terminal`, so the payload is saved to `any/` and works on every
