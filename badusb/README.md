@@ -183,10 +183,13 @@ Two things matter more than the ids:
   by every machine the device is plugged into. Note the flip side of a stable
   serial — a host can recognise this device again later, which is the point, but
   it does mean the device is identifiable across connections.
+  If you only want to change one thing, start here: it needs no ids from other
+  hardware.
+
 - **The HID country code cannot be set** through configfs: the kernel's
   `usb_f_hid` exposes no attribute for it, so the descriptor always reports
-  "not supported". macOS may therefore still ask about the layout once. With a
-  stable serial it should only ask once, not on every connection.
+  "not supported". This is why a host that does not recognise the ids may ask
+  about the layout, and there is nothing ZeroFlip can set to answer it.
 
 ## Presets
 
