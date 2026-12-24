@@ -165,6 +165,10 @@ lsusb | grep -i keyboard
 #                        ^^^^ ^^^^  ->  VENDOR_ID=0x05ac  PRODUCT_ID=0x029c
 ```
 
+Changing the identity does not affect how payloads type: only the descriptors the
+host reads when the device is enumerated change, while the HID report descriptor
+and `/dev/hidg0` stay as they were.
+
 Identities you add are not tracked by git — they stay on your device, like the
 payloads you create. Ids identify a product, so a device advertising another
 vendor's ids is claiming to be their hardware: normal for a test device of your
