@@ -51,6 +51,8 @@ itself to the menu. The first module is [BadUSB](badusb/).
 
 ## Roadmap
 
+Researched plans and parts for the next modules are in [TODO.md](TODO.md).
+
 1. Base: OS image, display and buttons, menu framework, settings.
 2. Infrared: learn, save and replay remotes.
 3. GPIO tools and the USB gadget (BadUSB).
