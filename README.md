@@ -4,7 +4,8 @@ A pocket multi-tool for radio, RFID, NFC, infrared and hardware hacking, built o
 **Raspberry Pi Zero 2 W**. ZeroFlip aims to cover the features of the Flipper Zero with
 off-the-shelf add-on modules, and to use more of what a full Linux board can do.
 
-> Status: early. The CLI launcher and the BadUSB module work; other modules are planned.
+> Status: early. The CLI launcher, the BadUSB module and the Infrared module
+> work; other modules are planned.
 
 ## Running it
 

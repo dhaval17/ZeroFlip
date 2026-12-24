@@ -25,6 +25,10 @@ captures/
 badusb/payloads/**/*.txt
 !badusb/payloads/**/demo_*.txt
 
+# IR remotes you capture stay on your device; only the demo ships.
+ir/remotes/*.ir
+!ir/remotes/demo.ir
+
 # USB identities you add stay on your device, unless they are shipped ones.
 # A few are tracked because they are generally useful and carry only public,
 # model-level ids; anything else you create is yours and stays here.

@@ -1,0 +1,20 @@
+Filetype: IR signals file
+Version: 1
+#
+name: NEC_Power
+type: parsed
+protocol: NEC
+address: 04 00 00 00
+command: 08 00 00 00
+#
+name: Samsung_Power
+type: parsed
+protocol: Samsung32
+address: 07 00 00 00
+command: 02 00 00 00
+#
+name: Sony_VolUp
+type: parsed
+protocol: SIRC
+address: 01 00 00 00
+command: 12 00 00 00
