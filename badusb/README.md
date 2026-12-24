@@ -80,7 +80,34 @@ Options:
 | `-l`, `--layout` | Keyboard layout (default `us`). |
 | `-t`, `--target` | Target OS profile: `linux`, `windows` or `macos`. |
 | `--list-targets` | List the available target profiles and exit. |
-| `--start-delay` | Seconds to wait before typing (default `1.0`), so the host can enumerate the keyboard. |
+| `--start-delay` | Seconds to wait before typing (default `1.0`), so you can focus the target window. |
+| `--key-delay MS` | Milliseconds between typed characters (default `0`). |
+| `--wait SECONDS` | How long to wait for the host to configure the keyboard (default `10`, `0` skips). |
+| `--caps-lock` | `auto` (default) fixes Caps Lock if the host reports it on; `ignore` leaves it. |
+
+## Typing reliably on a real target
+
+Three things the player does so a payload does not silently fail:
+
+**It waits for the host.** Before typing it polls `/sys/class/udc/*/state` until a
+host reports `configured`, so it refuses to type into a cable that is not plugged
+in — rather than appearing to succeed while nothing arrives. `--wait 0` skips it.
+
+**It checks Caps Lock.** A keyboard only learns the lock state from the host's HID
+LED report, which ZeroFlip reads back from `/dev/hidg0`. With Caps Lock on at the
+target, every letter a payload types comes out inverted; `--caps-lock auto` turns
+it off first and restores it afterwards. If the host sends no LED report the state
+is simply unknown, and the player says so.
+
+**It can type slowly.** Fast keystrokes get dropped by virtual machines, remote
+desktop sessions, BIOS/UEFI screens and slow web forms — the most common reason a
+payload "does nothing". Pace it with `--key-delay`, or from inside the payload
+with `STRING_DELAY` so it travels with the script:
+
+```
+STRING_DELAY 20
+STRING this types at twenty milliseconds a character
+```
 
 ## Target machines: Linux, Windows and macOS
 
@@ -127,6 +154,7 @@ The payload picker offers `any/` plus the selected target's own folder.
 | `REM <text>` | Comment. |
 | `DELAY <ms>` | Wait this many milliseconds. |
 | `DEFAULT_DELAY <ms>` | Wait this long before every following command. |
+| `STRING_DELAY <ms>` | Wait this long between the characters of every following `STRING`. |
 | `STRING <text>` | Type the text literally. |
 | `STRINGLN <text>` | Type the text, then press Enter. |
 | `REPEAT <n>` | Repeat the previous command `n` more times. |

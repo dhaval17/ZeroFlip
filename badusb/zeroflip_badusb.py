@@ -16,6 +16,11 @@ target OS, so that they expand to the right keys for that machine:
 
     sudo ./zeroflip_badusb.py -t macos payloads/any/demo_terminal_hello.txt
     ./zeroflip_badusb.py --list-targets
+
+Before typing it waits for the host to actually configure the keyboard, and
+checks the Caps Lock state the host reports - with Caps Lock on, every letter
+would otherwise come out inverted. If a target drops keystrokes, slow the
+typing down with --key-delay.
 """
 import argparse
 import importlib
@@ -26,10 +31,47 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from duckyscript import compile_script, DuckyError  # noqa: E402
-from hid import HIDKeyboard  # noqa: E402
+from hid import HIDKeyboard, decode_leds  # noqa: E402
 
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+UDC_DIR = "/sys/class/udc"
+
+
+def udc_states():
+    """Map each USB device controller to the state the kernel reports."""
+    states = {}
+    try:
+        names = os.listdir(UDC_DIR)
+    except OSError:
+        return states
+    for name in names:
+        try:
+            with open(os.path.join(UDC_DIR, name, "state")) as f:
+                states[name] = f.read().strip()
+        except OSError:
+            pass
+    return states
+
+
+def wait_for_host(timeout):
+    """Wait for a host to configure the gadget.
+
+    Returns (ok, detail). ok is True once a controller reports "configured",
+    i.e. a host has actually enumerated the keyboard, so we are not typing into
+    a cable that is not plugged in. If no controller exists at all we cannot
+    tell, and say so rather than refusing to run.
+    """
+    deadline = time.monotonic() + max(0.0, timeout)
+    while True:
+        states = udc_states()
+        if not states:
+            return True, "no USB controller found, cannot check"
+        if "configured" in states.values():
+            return True, "configured"
+        if time.monotonic() >= deadline:
+            return False, ", ".join("%s: %s" % kv for kv in sorted(states.items()))
+        time.sleep(0.25)
 
 
 def load_keymap(name):
@@ -104,6 +146,17 @@ def main(argv=None):
                    help="list the available target OS profiles and exit")
     p.add_argument("--start-delay", type=float, default=1.0,
                    help="seconds to wait before typing (default: 1.0)")
+    p.add_argument("--key-delay", type=int, default=0, metavar="MS",
+                   help="milliseconds between typed characters; raise this for "
+                        "targets that drop fast keystrokes, such as VMs, remote "
+                        "desktops and BIOS screens (default: 0)")
+    p.add_argument("--wait", type=float, default=10.0, metavar="SECONDS",
+                   help="how long to wait for the host to configure the keyboard "
+                        "before giving up (default: 10; 0 to skip the check)")
+    p.add_argument("--caps-lock", choices=("auto", "ignore"), default="auto",
+                   help="auto: if the host reports Caps Lock on, turn it off so "
+                        "letters type correctly, and restore it afterwards. "
+                        "ignore: leave it alone (default: auto)")
     p.add_argument("-n", "--dry-run", action="store_true",
                    help="print what would be typed, without using the device")
     args = p.parse_args(argv)
@@ -124,7 +177,7 @@ def main(argv=None):
         text = f.read()
 
     try:
-        events = compile_script(text, keymap, target)
+        events = compile_script(text, keymap, target, string_delay=args.key_delay)
     except DuckyError as e:
         raise SystemExit("payload error: %s" % e)
 
@@ -138,13 +191,40 @@ def main(argv=None):
             "the Pi's USB data port into the target." % args.device
         )
 
+    # Make sure a host has actually enumerated us, so we do not type into a
+    # cable that is not connected.
+    if args.wait > 0:
+        ok, detail = wait_for_host(args.wait)
+        if not ok:
+            raise SystemExit(
+                "the host has not configured the keyboard (%s).\n"
+                "Check the USB data cable and that it is in the Pi's data port, "
+                "not the power-only one." % detail
+            )
+
     time.sleep(args.start_delay)
     with HIDKeyboard(args.device) as kbd:
-        for ev in events:
-            if ev[0] == "delay":
-                time.sleep(ev[1] / 1000.0)
-            else:
-                kbd.tap(ev[1], ev[2])
+        restore_caps = False
+        if args.caps_lock == "auto":
+            leds = kbd.read_leds(timeout=0.5)
+            if leds is None:
+                print("note: Caps Lock state unknown (the host sent no LED report)")
+            elif decode_leds(leds)["caps_lock"]:
+                print("Caps Lock is on at the target; turning it off so letters "
+                      "type correctly")
+                kbd.tap(0, [keymap.NAMED["CAPSLOCK"]])
+                time.sleep(0.2)
+                restore_caps = True
+
+        try:
+            for ev in events:
+                if ev[0] == "delay":
+                    time.sleep(ev[1] / 1000.0)
+                else:
+                    kbd.tap(ev[1], ev[2])
+        finally:
+            if restore_caps:
+                kbd.tap(0, [keymap.NAMED["CAPSLOCK"]])  # leave it as we found it
     return 0
 
 
