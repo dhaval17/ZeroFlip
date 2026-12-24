@@ -25,11 +25,14 @@ captures/
 badusb/payloads/**/*.txt
 !badusb/payloads/**/demo_*.txt
 
-# USB identities you add stay on your device too. They may carry the ids of
-# hardware you own, which are not ours to publish.
+# USB identities you add stay on your device, unless they are shipped ones.
+# A few are tracked because they are generally useful and carry only public,
+# model-level ids; anything else you create is yours and stays here.
 badusb/identities/*.conf
 !badusb/identities/zeroflip.conf
 !badusb/identities/template.conf
+!badusb/identities/generic-keyboard.conf
+!badusb/identities/magic-keyboard.conf
 
 # Editors and OS
 .vscode/

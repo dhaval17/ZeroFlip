@@ -169,10 +169,23 @@ Changing the identity does not affect how payloads type: only the descriptors th
 host reads when the device is enumerated change, while the HID report descriptor
 and `/dev/hidg0` stay as they were.
 
-Identities you add are not tracked by git — they stay on your device, like the
-payloads you create. Ids identify a product, so a device advertising another
-vendor's ids is claiming to be their hardware: normal for a test device of your
-own, but don't ship or sell anything carrying ids you weren't allocated.
+A few identities ship with ZeroFlip, because they carry only public,
+model-level ids and save everyone the lookup:
+
+| Identity | Ids | Presents as |
+| --- | --- | --- |
+| `zeroflip` | `1d6b:0104` | ZeroFlip's own, honest about being a gadget |
+| `generic-keyboard` | `1c4f:0002` | SIGMACHIP / USB Keyboard — an unbranded keyboard |
+| `magic-keyboard` | `05ac:029c` | Apple Inc. / Magic Keyboard |
+
+Identities **you** add are not tracked by git — they stay on your device, like
+the payloads you create. None of them carries a serial copied from real
+hardware: a cloned serial would claim to be one specific unit and could collide
+with it on a host, so ZeroFlip always advertises its own.
+
+Ids identify a product, so a device advertising another vendor's ids is claiming
+to be their hardware: normal for a test device of your own, but don't ship or
+sell anything carrying ids you weren't allocated.
 
 ### If a host cannot work out what it is
 
