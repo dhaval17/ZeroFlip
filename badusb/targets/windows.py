@@ -25,3 +25,15 @@ TERMINAL = [
     "ENTER",
     "DELAY 2500",
 ]
+
+# Applications the payload builder offers, as (label, text to type into the run
+# box). TERMINAL_APP names the one that is really "a terminal", so the builder
+# can emit the portable TERMINAL command instead of LAUNCHER.
+APPS = [
+    ("PowerShell", "powershell"),
+    ("Command Prompt", "cmd"),
+    ("Notepad", "notepad"),
+    ("File Explorer", "explorer"),
+    ("Calculator", "calc"),
+]
+TERMINAL_APP = "PowerShell"

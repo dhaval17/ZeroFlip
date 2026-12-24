@@ -347,10 +347,11 @@ MENU
     printf "   %s6)%s  Target OS                                %s[%s]%s\n" \
       "$ZF_C_RESET" "$ZF_C_RESET" "$ZF_C_BOLD" "$(badusb_get_target)" "$ZF_C_RESET"
     cat <<'MENU'
-   7)  Dry-run a payload                       (safe - just prints keystrokes)
-   8)  Play a payload to the target            (LIVE keystrokes)
-   9)  View send log                           (what was played, and when)
-  10)  Run module self-tests
+   7)  Create a payload                        (guided; writes a new payload)
+   8)  Dry-run a payload                       (safe - just prints keystrokes)
+   9)  Play a payload to the target            (LIVE keystrokes)
+  10)  View send log                           (what was played, and when)
+  11)  Run module self-tests
    b)  Back
 
 MENU
@@ -362,10 +363,14 @@ MENU
       4) badusb_autostart ;;
       5) echo; badusb_status; zf_pause ;;
       6) badusb_choose_target ;;
-      7) badusb_pick dry ;;
-      8) badusb_pick live ;;
-      9) echo; ( cd "$d" && python3 zeroflip_badusb.py --show-log 20 ); zf_pause ;;
-      10) echo; ( cd "$d" && python3 -m unittest discover -s tests ) || zf_err "Tests failed."; zf_pause ;;
+      7) echo
+         ( cd "$d" && python3 builder.py --wizard \
+             --default-target "$(badusb_get_target)" ) || true
+         zf_pause ;;
+      8) badusb_pick dry ;;
+      9) badusb_pick live ;;
+      10) echo; ( cd "$d" && python3 zeroflip_badusb.py --show-log 20 ); zf_pause ;;
+      11) echo; ( cd "$d" && python3 -m unittest discover -s tests ) || zf_err "Tests failed."; zf_pause ;;
       b | B | q | Q) return 0 ;;
       *) ;;
     esac

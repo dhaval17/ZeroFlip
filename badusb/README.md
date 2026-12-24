@@ -142,6 +142,32 @@ untested, so treat its `TERMINAL` and `LAUNCHER` timings as a starting point:
 check it with `--dry-run` first, and lengthen the `DELAY` steps if the target is
 slow to open its run box.
 
+## Creating a payload
+
+**BadUSB → Create a payload** writes one for you from a few questions:
+
+1. **Target OS** — which machine the payload is for, defaulting to the one
+   currently selected.
+2. **Application to open** — a list drawn from that target's profile (Terminal,
+   TextEdit, Safari… on macOS; PowerShell, Notepad, Explorer… on Windows), plus
+   *none* to type wherever the cursor already is, or *other* to name one yourself.
+3. **What to type**, whether to press Enter after it, and how fast — the
+   milliseconds between characters, and how long to wait for the application.
+4. **Name and description** for the header.
+
+It then shows the payload it would write, with its keystroke count, and saves it
+only once you agree. Two things it decides for you:
+
+- Choosing the target's own terminal emits the portable `TERMINAL` command rather
+  than `LAUNCHER Terminal`, so the payload is saved to `any/` and works on every
+  target. Choosing any other application ties it to that OS, so it is saved under
+  that target's folder.
+- The payload is **compiled before anything is written**, so a character the
+  keymap cannot type (an accented letter, say) is reported instead of being saved
+  as a payload that fails at the worst moment.
+
+`builder.py` also has `--list-apps TARGET` for scripting.
+
 ## Naming payloads
 
 A payload can describe itself with a header, and the menu shows that instead of a
@@ -228,6 +254,7 @@ badusb/
   zeroflip_badusb.py   player CLI (compile a payload, send it to the device)
   duckyscript.py       payload -> HID events compiler (pure Python, testable)
   hid.py               HID report builder, device writer, LED report reader
+  builder.py           guided payload creator (pure generator + wizard)
   meta.py              payload NAME/DESCRIPTION header parser
   sendlog.py           audit log of what was played, and when
   keymaps/us.py        US keyboard layout (chars, named keys, modifiers)

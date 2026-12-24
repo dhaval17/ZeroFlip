@@ -27,3 +27,15 @@ TERMINAL = [
     "ENTER",
     "DELAY 2500",
 ]
+
+# Applications the payload builder offers, as (label, text to type into the
+# launcher). TERMINAL_APP names the one that is really "a terminal", so the
+# builder can emit the portable TERMINAL command instead of LAUNCHER.
+APPS = [
+    ("Terminal", "terminal"),
+    ("Text Editor", "text editor"),
+    ("Files", "files"),
+    ("Firefox", "firefox"),
+    ("Settings", "settings"),
+]
+TERMINAL_APP = "Terminal"
