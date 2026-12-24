@@ -20,6 +20,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import keymaps.us as default_keymap  # noqa: E402
 from duckyscript import compile_script, DuckyError  # noqa: E402
+from prompt import (  # noqa: E402
+    BACK, Cancelled, ask as _ask, ask_choice as _ask_choice,
+    ask_int as _ask_int, ask_yes as _ask_yes,
+)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PAYLOAD_ROOT = os.path.join(HERE, "payloads")
@@ -98,66 +102,6 @@ def check(text, target_name):
 
 
 # --- interactive wizard ----------------------------------------------------
-
-class Cancelled(Exception):
-    """The user left the wizard without saving."""
-
-
-# Returned by a prompt when the user asked to step back.
-BACK = object()
-
-
-def _ask(prompt, default=""):
-    """Ask for a line. Ctrl-D or Ctrl-C leaves the wizard."""
-    suffix = " [%s]" % default if default else ""
-    try:
-        answer = input("  %s%s: " % (prompt, suffix)).strip()
-    except (EOFError, KeyboardInterrupt):
-        raise Cancelled()
-    return answer or default
-
-
-def _ask_int(prompt, default):
-    while True:
-        raw = _ask(prompt, str(default))
-        try:
-            return int(raw)
-        except ValueError:
-            print("  Enter a number.")
-
-
-def _ask_yes(prompt, default=True):
-    answer = _ask("%s [%s]" % (prompt, "Y/n" if default else "y/N")).lower()
-    if not answer:
-        return default
-    return answer.startswith("y")
-
-
-def _ask_choice(prompt, options, default_index=0, back_label="back"):
-    """Ask the user to pick from (label, note) options.
-
-    Returns the chosen index, or BACK if they typed b - so every list in the
-    wizard can be stepped out of, the same way the rest of the menu works.
-    """
-    print()
-    for i, (label, note) in enumerate(options):
-        marker = " (default)" if i == default_index else ""
-        print("   %2d) %-18s %s%s" % (i + 1, label, note, marker))
-    print("    b) %s" % back_label)
-    print()
-    while True:
-        raw = _ask(prompt, str(default_index + 1))
-        if raw.strip().lower() in ("b", "back"):
-            return BACK
-        try:
-            index = int(raw) - 1
-        except ValueError:
-            print("  Enter a number, or b to go %s." % back_label)
-            continue
-        if 0 <= index < len(options):
-            return index
-        print("  Out of range.")
-
 
 def wizard(default_target=None):
     """Run the wizard, returning an exit status. Never raises Cancelled."""

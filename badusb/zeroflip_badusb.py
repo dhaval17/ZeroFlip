@@ -33,6 +33,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import presets  # noqa: E402
 import sendlog  # noqa: E402
 from duckyscript import compile_script, DuckyError  # noqa: E402
 from hid import HIDKeyboard, decode_leds  # noqa: E402
@@ -152,6 +153,13 @@ def main(argv=None):
     p.add_argument("--describe-payloads", nargs="+", metavar="FILE",
                    help="print 'path<TAB>name<TAB>description' for each payload "
                         "and exit; used by the ZeroFlip menu to label the picker")
+    p.add_argument("--preset", metavar="NAME",
+                   help="play a saved preset: its target, payload and timing, so "
+                        "no options are needed (see --list-presets)")
+    p.add_argument("--list-presets", action="store_true",
+                   help="print the saved presets and exit")
+    p.add_argument("--presets", default=presets.DEFAULT_PATH, metavar="PATH",
+                   help="preset file to read (default: %s)" % presets.DEFAULT_PATH)
     p.add_argument("--show-log", nargs="?", type=int, const=20, metavar="N",
                    help="print the last N send-log entries (default 20) and exit")
     p.add_argument("--log", default=sendlog.DEFAULT_PATH, metavar="PATH",
@@ -195,6 +203,14 @@ def main(argv=None):
                                   info.get("description", "")))
         return 0
 
+    if args.list_presets:
+        saved = presets.load(args.presets)
+        if not saved:
+            print("no presets yet; add one from BadUSB > Presets")
+        for preset in saved:
+            print(presets.describe(preset))
+        return 0
+
     if args.show_log is not None:
         entries = sendlog.read_entries(args.log, args.show_log)
         if not entries:
@@ -203,8 +219,25 @@ def main(argv=None):
             print(sendlog.describe_entry(entry))
         return 0
 
+    # A preset supplies the payload and target, so nothing else need be given.
+    if args.preset:
+        preset = presets.find(presets.load(args.presets), args.preset)
+        if preset is None:
+            raise SystemExit(
+                "no preset called %r (see --list-presets)" % args.preset)
+        if presets.is_missing(preset):
+            raise SystemExit(
+                "preset %r points at %s, which no longer exists"
+                % (preset["name"], preset.get("payload", "")))
+        args.payload = presets.payload_path(preset)
+        args.target = preset.get("target") or args.target
+        if preset.get("key_delay"):
+            args.key_delay = preset["key_delay"]
+        if preset.get("start_delay") is not None:
+            args.start_delay = preset["start_delay"]
+
     if not args.payload:
-        p.error("a payload is required (or use --list-targets / --show-log)")
+        p.error("a payload is required (or use --preset / --list-targets / --show-log)")
 
     keymap = load_keymap(args.layout)
     target = load_target(args.target) if args.target else None

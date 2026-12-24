@@ -12,11 +12,11 @@ import keymaps.us as us  # noqa: E402
 import targets.linux as t_linux  # noqa: E402
 import targets.macos as t_macos  # noqa: E402
 import targets.windows as t_windows  # noqa: E402
-import builder  # noqa: E402
 from builder import (  # noqa: E402
-    BACK, Cancelled, build_payload, slugify, payload_dir, check, list_targets,
-    PAYLOAD_ROOT, _ask, _ask_choice, wizard,
+    build_payload, slugify, payload_dir, check, list_targets, PAYLOAD_ROOT,
+    wizard,
 )
+from prompt import BACK, Cancelled, ask, ask_choice  # noqa: E402
 from duckyscript import DuckyError  # noqa: E402
 from meta import read_metadata  # noqa: E402
 
@@ -150,7 +150,7 @@ class NavigationTests(unittest.TestCase):
     def _choice(self, answers):
         with mock.patch("builtins.input", side_effect=answers), \
                 redirect_stdout(io.StringIO()):
-            return _ask_choice("Pick", self.OPTIONS, 0)
+            return ask_choice("Pick", self.OPTIONS, 0)
 
     def test_b_steps_back(self):
         self.assertIs(self._choice(["b"]), BACK)
@@ -173,12 +173,12 @@ class NavigationTests(unittest.TestCase):
     def test_ctrl_d_cancels(self):
         with mock.patch("builtins.input", side_effect=EOFError), \
                 self.assertRaises(Cancelled):
-            _ask("Anything")
+            ask("Anything")
 
     def test_ctrl_c_cancels(self):
         with mock.patch("builtins.input", side_effect=KeyboardInterrupt), \
                 self.assertRaises(Cancelled):
-            _ask("Anything")
+            ask("Anything")
 
     def test_back_at_the_first_question_leaves_the_wizard(self):
         with mock.patch("builtins.input", side_effect=["b"]), \

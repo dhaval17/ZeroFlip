@@ -265,6 +265,70 @@ badusb_payloads() {
      "$ZF_ROOT/badusb/payloads/$t"/*.txt 2>/dev/null | sort
 }
 
+# Presets: a saved target + payload, fired in one keypress.
+badusb_presets() {
+  local d="$ZF_ROOT/badusb" names=() targets=() paths=() missing=() choice i
+  while IFS=$'\t' read -r _n _t _p _m; do
+    names+=("$_n"); targets+=("$_t"); paths+=("$_p"); missing+=("$_m")
+  done < <(cd "$d" && python3 presets.py --list-tsv 2>/dev/null)
+
+  echo
+  if ((${#names[@]} == 0)); then
+    zf_info "No presets yet. A preset remembers a target and a payload so you"
+    zf_info "can fire the same thing again without picking them each time."
+  else
+    zf_info "Presets (pick a number to fire it):"
+    for i in "${!names[@]}"; do
+      if [[ ${missing[$i]} == 1 ]]; then
+        printf "   %s%2d%s) %s%-22s%s %-8s %s %s(payload missing)%s\n" \
+          "$ZF_C_CYAN" $((i + 1)) "$ZF_C_RESET" "$ZF_C_BOLD" "${names[$i]}" \
+          "$ZF_C_RESET" "${targets[$i]}" "${paths[$i]}" "$ZF_C_RED" "$ZF_C_RESET"
+      else
+        printf "   %s%2d%s) %s%-22s%s %-8s %s%s%s\n" \
+          "$ZF_C_CYAN" $((i + 1)) "$ZF_C_RESET" "$ZF_C_BOLD" "${names[$i]}" \
+          "$ZF_C_RESET" "${targets[$i]}" "$ZF_C_DIM" "${paths[$i]}" "$ZF_C_RESET"
+      fi
+    done
+  fi
+  echo
+  zf_info "n) new preset    d) delete one    b) back"
+  echo
+
+  read -rp "  presets> " choice || return 0
+  case "$choice" in
+    b | B | "") return 0 ;;
+    n | N)
+      echo
+      ( cd "$d" && python3 presets.py --add --default-target "$(badusb_get_target)" ) || true
+      zf_pause; return ;;
+    d | D)
+      echo
+      read -rp "  Name of the preset to delete (b=back): " name || return 0
+      [[ -z $name || $name == b || $name == B ]] && return
+      ( cd "$d" && python3 presets.py --delete "$name" ) || true
+      zf_pause; return ;;
+    *[!0-9]*) return ;;
+  esac
+
+  i=$((choice - 1))
+  ((i >= 0 && i < ${#names[@]})) || { zf_err "Out of range."; zf_pause; return; }
+  if [[ ${missing[$i]} == 1 ]]; then
+    zf_err "That preset's payload no longer exists."
+    zf_pause; return
+  fi
+  if [[ ! -e /dev/hidg0 ]]; then
+    zf_err "/dev/hidg0 is not present. Enable gadget mode and set up the gadget first."
+    zf_pause; return
+  fi
+
+  echo
+  zf_info "Firing preset '${names[$i]}' (${targets[$i]}: ${paths[$i]})."
+  echo
+  ( cd "$d" && python3 zeroflip_badusb.py --preset "${names[$i]}" ) \
+    || zf_err "Player exited with an error."
+  zf_pause
+}
+
 # Pick a payload and run it. Arg: "dry" or "live".
 badusb_pick() {
   local mode="$1" d="$ZF_ROOT/badusb" files sel idx f i t label
@@ -347,11 +411,12 @@ MENU
     printf "   %s6)%s  Target OS                                %s[%s]%s\n" \
       "$ZF_C_RESET" "$ZF_C_RESET" "$ZF_C_BOLD" "$(badusb_get_target)" "$ZF_C_RESET"
     cat <<'MENU'
-   7)  Create a payload                        (guided; writes a new payload)
-   8)  Dry-run a payload                       (safe - just prints keystrokes)
-   9)  Play a payload to the target            (LIVE keystrokes)
-  10)  View send log                           (what was played, and when)
-  11)  Run module self-tests
+   7)  Presets                                 (fire a saved target + payload)
+   8)  Create a payload                        (guided; writes a new payload)
+   9)  Dry-run a payload                       (safe - just prints keystrokes)
+  10)  Play a payload to the target            (LIVE keystrokes)
+  11)  View send log                           (what was played, and when)
+  12)  Run module self-tests
    b)  Back
 
 MENU
@@ -363,14 +428,15 @@ MENU
       4) badusb_autostart ;;
       5) echo; badusb_status; zf_pause ;;
       6) badusb_choose_target ;;
-      7) echo
+      7) badusb_presets ;;
+      8) echo
          ( cd "$d" && python3 builder.py --wizard \
              --default-target "$(badusb_get_target)" ) || true
          zf_pause ;;
-      8) badusb_pick dry ;;
-      9) badusb_pick live ;;
-      10) echo; ( cd "$d" && python3 zeroflip_badusb.py --show-log 20 ); zf_pause ;;
-      11) echo; ( cd "$d" && python3 -m unittest discover -s tests ) || zf_err "Tests failed."; zf_pause ;;
+      9) badusb_pick dry ;;
+      10) badusb_pick live ;;
+      11) echo; ( cd "$d" && python3 zeroflip_badusb.py --show-log 20 ); zf_pause ;;
+      12) echo; ( cd "$d" && python3 -m unittest discover -s tests ) || zf_err "Tests failed."; zf_pause ;;
       b | B | q | Q) return 0 ;;
       *) ;;
     esac

@@ -84,6 +84,9 @@ Options:
 | `--key-delay MS` | Milliseconds between typed characters (default `0`). |
 | `--wait SECONDS` | How long to wait for the host to configure the keyboard (default `10`, `0` skips). |
 | `--caps-lock` | `auto` (default) fixes Caps Lock if the host reports it on; `ignore` leaves it. |
+| `--preset NAME` | Play a saved preset: its target, payload and timing, no other options needed. |
+| `--list-presets` | Print the saved presets and exit. |
+| `--presets PATH` | Preset file to read (default `/var/lib/zeroflip/badusb-presets.json`). |
 | `--show-log [N]` | Print the last N send-log entries (default 20) and exit. |
 | `--log PATH` | Send log to append to (default `/var/log/zeroflip/badusb.log`). |
 | `--no-log` | Do not record this run. |
@@ -141,6 +144,40 @@ differently (KDE and XFCE differ from GNOME), edit `TERMINAL` in
 untested, so treat its `TERMINAL` and `LAUNCHER` timings as a starting point:
 check it with `--dry-run` first, and lengthen the `DELAY` steps if the target is
 slow to open its run box.
+
+## Presets
+
+Picking a target and hunting for a payload every time gets old when you are
+running the same thing repeatedly. A preset remembers both under a name, so
+firing is one keypress:
+
+```
+  Presets (pick a number to fire it):
+    1) Mac hello              macos    any/demo_hello.txt
+    2) Mac terminal           macos    any/demo_terminal_hello.txt  [15ms/key]
+
+  n) new preset    d) delete one    b) back
+```
+
+**BadUSB → Presets**, then a number — it fires immediately, with that preset's
+target and timing. `n` adds one by asking for the target, the payload and a name;
+`d` removes one.
+
+From a shell, so no menu at all:
+
+```bash
+sudo ./zeroflip_badusb.py --preset "Mac terminal"
+./zeroflip_badusb.py --list-presets
+```
+
+A preset can also carry a `key_delay`, which overrides the payload's own pacing —
+handy when the same payload needs to be slower on one machine than another.
+
+Presets are stored in `/var/lib/zeroflip/badusb-presets.json`, outside the repo,
+for the same reason payloads you create are: they belong to the device. Payload
+paths are stored relative to `payloads/`, so a preset still resolves if the repo
+is cloned elsewhere. If a preset's payload is later deleted, it is listed as
+`PAYLOAD MISSING` rather than failing when you fire it.
 
 ## Creating a payload
 
@@ -268,6 +305,8 @@ badusb/
   duckyscript.py       payload -> HID events compiler (pure Python, testable)
   hid.py               HID report builder, device writer, LED report reader
   builder.py           guided payload creator (pure generator + wizard)
+  presets.py           saved target + payload combinations
+  prompt.py            console prompts shared by the wizards
   meta.py              payload NAME/DESCRIPTION header parser
   sendlog.py           audit log of what was played, and when
   keymaps/us.py        US keyboard layout (chars, named keys, modifiers)
