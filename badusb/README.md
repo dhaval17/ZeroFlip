@@ -88,6 +88,7 @@ Options:
 | `--log PATH` | Send log to append to (default `/var/log/zeroflip/badusb.log`). |
 | `--no-log` | Do not record this run. |
 | `--describe-payloads FILE…` | Print `path⇥name⇥description` per payload; used by the menu. |
+| `-v`, `--verbose` | Report normal-but-notable things, such as an unknown Caps Lock state. |
 
 ## Typing reliably on a real target
 
@@ -100,8 +101,9 @@ in — rather than appearing to succeed while nothing arrives. `--wait 0` skips 
 **It checks Caps Lock.** A keyboard only learns the lock state from the host's HID
 LED report, which ZeroFlip reads back from `/dev/hidg0`. With Caps Lock on at the
 target, every letter a payload types comes out inverted; `--caps-lock auto` turns
-it off first and restores it afterwards. If the host sends no LED report the state
-is simply unknown, and the player says so.
+it off first and restores it afterwards. Many hosts only send an LED report when a
+lock actually changes, so the state is often simply unknown — that is normal and
+is only mentioned under `--verbose`.
 
 **It can type slowly.** Fast keystrokes get dropped by virtual machines, remote
 desktop sessions, BIOS/UEFI screens and slow web forms — the most common reason a

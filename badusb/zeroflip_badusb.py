@@ -171,6 +171,9 @@ def main(argv=None):
                    help="auto: if the host reports Caps Lock on, turn it off so "
                         "letters type correctly, and restore it afterwards. "
                         "ignore: leave it alone (default: auto)")
+    p.add_argument("-v", "--verbose", action="store_true",
+                   help="report things that are normal but worth knowing, such as "
+                        "the host not having told us the Caps Lock state")
     p.add_argument("-n", "--dry-run", action="store_true",
                    help="print what would be typed, without using the device")
     args = p.parse_args(argv)
@@ -241,7 +244,11 @@ def main(argv=None):
         if args.caps_lock == "auto":
             leds = kbd.read_leds(timeout=0.5)
             if leds is None:
-                print("note: Caps Lock state unknown (the host sent no LED report)")
+                # Normal: many hosts only send an LED report when a lock changes.
+                # Only worth saying when something looks wrong, so keep it quiet.
+                if args.verbose:
+                    print("note: Caps Lock state unknown (the host sent no LED "
+                          "report)")
             elif decode_leds(leds)["caps_lock"]:
                 print("Caps Lock is on at the target; turning it off so letters "
                       "type correctly")

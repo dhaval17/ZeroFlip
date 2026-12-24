@@ -317,15 +317,13 @@ badusb_pick() {
       zf_err "/dev/hidg0 is not present. Enable gadget mode and set up the gadget first."
       zf_pause; return
     fi
-    zf_warn "This sends LIVE keystrokes from '$(basename "$f")', built for a '$t'"
-    zf_warn "target, into whatever machine the Pi's USB data port is connected to."
-    if zf_confirm "Only continue on a device you are authorized to test. Continue?"; then
-      echo
-      ( cd "$d" && python3 zeroflip_badusb.py --target "$t" "$f" ) \
-        || zf_err "Player exited with an error."
-    else
-      zf_info "Cancelled."
-    fi
+    # Sends straight away: choosing "Play a payload" and then picking one is
+    # deliberate enough. The player still waits a second before the first
+    # keystroke, so Ctrl-C aborts.
+    zf_info "Sending '$(basename "$f")' live, built for a '$t' target."
+    echo
+    ( cd "$d" && python3 zeroflip_badusb.py --target "$t" "$f" ) \
+      || zf_err "Player exited with an error."
     zf_pause
   fi
 }
