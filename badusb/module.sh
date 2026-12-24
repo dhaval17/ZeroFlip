@@ -540,4 +540,7 @@ MENU
   done
 }
 
-zf_register 30 "BadUSB" "USB HID keyboard injection (DuckyScript)" badusb_menu
+# The number is a sort key, not the label: the launcher lists modules in
+# ascending order and numbers them 1, 2, 3... Gaps of 10 leave room to insert
+# a module between two others later.
+zf_register 10 "BadUSB" "USB HID keyboard injection (DuckyScript)" badusb_menu

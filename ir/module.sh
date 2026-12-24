@@ -166,4 +166,5 @@ MENU
   done
 }
 
+# Sort key (see BadUSB's module.sh): 10 = BadUSB, 20 = Infrared, then 30, 40...
 zf_register 20 "Infrared" "Learn and replay IR remotes (NEC, Samsung, Sony)" ir_menu
