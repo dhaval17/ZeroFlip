@@ -258,6 +258,21 @@ you press is translated to a HID report and sent straight on, so you can drive a
 machine you can only reach through the Pi — fix something at a login prompt, work
 in a shell, answer a dialog.
 
+It first offers to open something, using the current target's profile, so you
+are not limited to whatever already has focus:
+
+```
+    1) Start typing now   type into whatever is focused (default)
+    2) Open Spotlight     then type the app name yourself and Enter
+    3) Open a terminal    wait for its prompt, then type
+    b) back to the menu
+```
+
+Option 2 just opens the launcher (Spotlight on macOS, the Win+R box on Windows,
+the Activities search on Linux) and hands straight over, so you type the app name
+yourself and watch it happen. Option 3 opens a terminal and waits for its prompt.
+Either way you are live-typing the moment it is done.
+
 ```
   Live typing. Everything you type goes to the host.
   Ctrl-] ends the session; Ctrl-C is sent to the host, not here.

@@ -37,3 +37,7 @@ APPS = [
     ("Calculator", "calc"),
 ]
 TERMINAL_APP = "PowerShell"
+
+# What this OS calls the box LAUNCHER opens, for prompts that offer it
+# (GUI r opens the run box).
+LAUNCHER_NAME = "Win+R run box"

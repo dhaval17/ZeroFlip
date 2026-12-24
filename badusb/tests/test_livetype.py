@@ -10,8 +10,19 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import io  # noqa: E402
+from contextlib import redirect_stdout  # noqa: E402
+from unittest import mock  # noqa: E402
+
 import keymaps.us as us  # noqa: E402
-from livetype import QUIT, SEQUENCES, translate  # noqa: E402
+import targets.linux as t_linux  # noqa: E402
+import targets.macos as t_macos  # noqa: E402
+import targets.windows as t_windows  # noqa: E402
+import livetype  # noqa: E402
+from livetype import QUIT, SEQUENCES, opening_events, translate  # noqa: E402
+from prompt import Cancelled  # noqa: E402
+
+ALL_TARGETS = (t_linux, t_windows, t_macos)
 
 
 def key(seq):
@@ -106,6 +117,48 @@ class QuitKeyTests(unittest.TestCase):
 class EmptyInputTests(unittest.TestCase):
     def test_empty_sequence(self):
         self.assertIsNone(key(""))
+
+
+class OpeningStepTests(unittest.TestCase):
+    """The pre-typing choice: nothing, open the launcher, or open a terminal."""
+
+    def _choose(self, answer, target=t_macos):
+        with mock.patch("builtins.input", side_effect=[answer]), \
+                redirect_stdout(io.StringIO()):
+            return opening_events(target, us)
+
+    def test_no_target_means_no_question_and_no_opener(self):
+        # Without a profile there is nothing to open; must not prompt.
+        self.assertIsNone(opening_events(None, us))
+
+    def test_start_typing_now_sends_no_opener(self):
+        self.assertIsNone(self._choose("1"))
+
+    def test_open_launcher_matches_the_profile_launcher(self):
+        events = self._choose("2", t_macos)
+        self.assertEqual(events, livetype.compile_script(
+            "\n".join(t_macos.LAUNCHER), us, t_macos))
+
+    def test_open_launcher_does_not_type_an_app_or_enter(self):
+        # The user types the app name live, so the opener is just the box.
+        events = self._choose("2", t_macos)
+        self.assertNotIn(("tap", 0, [us.NAMED["ENTER"]]), events)
+
+    def test_open_terminal_matches_the_profile_terminal(self):
+        events = self._choose("3", t_windows)
+        self.assertEqual(events, livetype.compile_script("TERMINAL", us, t_windows))
+
+    def test_back_cancels(self):
+        with mock.patch("builtins.input", side_effect=["b"]), \
+                redirect_stdout(io.StringIO()):
+            with self.assertRaises(Cancelled):
+                opening_events(t_linux, us)
+
+
+class ProfileLauncherNameTests(unittest.TestCase):
+    def test_every_profile_names_its_launcher(self):
+        for prof in ALL_TARGETS:
+            self.assertTrue(getattr(prof, "LAUNCHER_NAME", ""), prof.__name__)
 
 
 if __name__ == "__main__":

@@ -39,3 +39,7 @@ APPS = [
     ("Settings", "settings"),
 ]
 TERMINAL_APP = "Terminal"
+
+# What this OS calls the box LAUNCHER opens, for prompts that offer it
+# (GUI opens the Activities search).
+LAUNCHER_NAME = "Activities search"

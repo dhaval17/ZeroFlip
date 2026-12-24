@@ -352,7 +352,8 @@ badusb_livetype() {
   zf_warn "Everything you type will go to the machine on the other end of the"
   zf_warn "USB cable, including Ctrl-C. Ctrl-] brings you back here."
   echo
-  ( cd "$d" && python3 livetype.py ) || zf_err "Live typing exited with an error."
+  ( cd "$d" && python3 livetype.py --target "$(badusb_get_target)" ) \
+    || zf_err "Live typing exited with an error."
   zf_pause
 }
 

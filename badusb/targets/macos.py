@@ -38,3 +38,7 @@ APPS = [
     ("Notes", "Notes"),
 ]
 TERMINAL_APP = "Terminal"
+
+# What this OS calls the box LAUNCHER opens, for prompts that offer it
+# (GUI SPACE opens Spotlight).
+LAUNCHER_NAME = "Spotlight"

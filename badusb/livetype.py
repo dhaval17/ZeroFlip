@@ -19,11 +19,14 @@ import importlib
 import os
 import select
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import sendlog  # noqa: E402
+from duckyscript import compile_script  # noqa: E402
 from hid import HIDKeyboard, decode_leds  # noqa: E402
+from prompt import ask_choice, BACK, Cancelled  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -116,8 +119,49 @@ def load_keymap(name):
         raise SystemExit("unknown keymap %r" % name)
 
 
-def run(device, keymap, log_path=sendlog.DEFAULT_PATH, use_log=True):
-    """Relay this terminal's keystrokes to the host until Ctrl-] is pressed."""
+def load_target(name):
+    try:
+        return importlib.import_module("targets.%s" % name)
+    except ImportError:
+        return None
+
+
+def opening_events(target, keymap):
+    """Ask whether to open something first; return the events to send, or None.
+
+    None means "go straight to typing". Raises Cancelled if the user backs out
+    of the whole thing. Needs a target profile; without one, there is nothing
+    to open, so it returns None without asking.
+    """
+    if target is None:
+        return None
+
+    launcher_name = getattr(target, "LAUNCHER_NAME", "the launcher")
+    options = [
+        ("Start typing now", "type into whatever is focused"),
+        ("Open " + launcher_name, "then type the app name yourself and Enter"),
+        ("Open a terminal", "wait for its prompt, then type"),
+    ]
+    choice = ask_choice("Before typing", options, 0, back_label="back to the menu")
+    if choice is BACK:
+        raise Cancelled()
+    if choice == 0:
+        return None
+    if choice == 1:
+        # Open the launcher box and leave it focused: the user types the app
+        # name live, rather than LAUNCHER typing a name and pressing Enter.
+        source = "\n".join(getattr(target, "LAUNCHER", []))
+    else:
+        source = "TERMINAL"  # opens a terminal and waits for its prompt
+    return compile_script(source, keymap, target)
+
+
+def run(device, keymap, target=None, log_path=sendlog.DEFAULT_PATH, use_log=True):
+    """Relay this terminal's keystrokes to the host until Ctrl-] is pressed.
+
+    If a target is given, first offer to open its launcher or a terminal so an
+    application can be brought up before typing into it.
+    """
     import termios
     import tty
 
@@ -126,10 +170,17 @@ def run(device, keymap, log_path=sendlog.DEFAULT_PATH, use_log=True):
     if not os.path.exists(device):
         raise SystemExit("%s not found; set up the gadget first" % device)
 
+    try:
+        opener = opening_events(target, keymap)
+    except Cancelled:
+        print("  Cancelled.")
+        return 0
+
     fd = sys.stdin.fileno()
     saved = termios.tcgetattr(fd)
     sent = 0
     status = "completed"
+    print()
     print("  Live typing. Everything you type goes to the host.")
     print("  Ctrl-] ends the session; Ctrl-C is sent to the host, not here.")
     print()
@@ -141,6 +192,13 @@ def run(device, keymap, log_path=sendlog.DEFAULT_PATH, use_log=True):
             leds = kbd.read_leds(timeout=0.3)
             if leds is not None and decode_leds(leds)["caps_lock"]:
                 kbd.tap(0, [keymap.NAMED["CAPSLOCK"]])
+            # Send the opener (launcher or terminal), then hand over to the user.
+            if opener:
+                for ev in opener:
+                    if ev[0] == "delay":
+                        time.sleep(ev[1] / 1000.0)
+                    else:
+                        kbd.tap(ev[1], ev[2])
             while True:
                 seq = read_key(fd)
                 if seq == QUIT or seq == "":
@@ -175,10 +233,14 @@ def main(argv=None):
                    help="HID gadget device (default: /dev/hidg0)")
     p.add_argument("-l", "--layout", default="us",
                    help="keyboard layout / keymap (default: us)")
+    p.add_argument("-t", "--target", default=None,
+                   help="target OS profile, so live typing can offer to open its "
+                        "launcher or a terminal first")
     p.add_argument("--log", default=sendlog.DEFAULT_PATH, help="send log to append to")
     p.add_argument("--no-log", action="store_true", help="do not record the session")
     args = p.parse_args(argv)
-    return run(args.device, load_keymap(args.layout), args.log, not args.no_log)
+    target = load_target(args.target) if args.target else None
+    return run(args.device, load_keymap(args.layout), target, args.log, not args.no_log)
 
 
 if __name__ == "__main__":
