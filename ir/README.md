@@ -48,6 +48,11 @@ From the menu:
 
 - **Browse / inspect a remote** — list a `.ir` file's signals and show one with
   its decoded protocol and raw timings. Needs no hardware.
+- **Monitor signals live** — a scope view: every signal that arrives is
+  decoded and drawn as a square wave as it happens, and **nothing is written to
+  disk**. For when you want to know whether a remote is talking, and what it is
+  saying, without starting a capture file. A held button collapses onto one line
+  with a repeat count rather than scrolling away. Ctrl-C stops it.
 - **Observe & save signals** — watch the air for a few seconds and save
   everything that comes in. Hold or tap buttons on a remote; each distinct
   signal is decoded and saved to a `.ir` file. A held button that repeats is
@@ -66,11 +71,17 @@ From a shell:
 ```bash
 ./zeroflip_ir.py list  remotes/demo.ir
 ./zeroflip_ir.py show  remotes/demo.ir NEC_Power
-./zeroflip_ir.py read  remotes/mine.ir --duration 10      # observe & save (needs hardware)
-./zeroflip_ir.py learn remotes/mine.ir Power              # one button (needs hardware)
+./zeroflip_ir.py monitor                                 # watch live, save nothing
+./zeroflip_ir.py monitor --width 80                      # wider wave, resolves NEC
+./zeroflip_ir.py read  sony-tv --duration 10             # observe & save (needs hardware)
+./zeroflip_ir.py learn sony-tv Power                     # one button (needs hardware)
 ./zeroflip_ir.py send  remotes/demo.ir NEC_Power          # needs hardware
 ./zeroflip_ir.py send  remotes/demo.ir NEC_Power -n       # print, don't transmit
 ```
+
+`read` and `learn` take a bare remote name and put it in `remotes/` with a
+`.ir` suffix, so `sony-tv` writes `remotes/sony-tv.ir`. Give a path with a
+slash in it to write somewhere else deliberately.
 
 ## Protocols
 
@@ -98,7 +109,8 @@ wrongly. `decode()` returns `None` for them, and a raw capture still works.
 ir/
   irproto.py       decode/encode (pure Python, testable)
   irfile.py        Flipper .ir read/write
-  zeroflip_ir.py   list / show / send / learn (wraps ir-ctl)
+  irscope.py       live-monitor rendering (pure Python, testable)
+  zeroflip_ir.py   list / show / send / learn / monitor (wraps ir-ctl)
   module.sh        menu, and the boot-config enable action
   remotes/         .ir files (demo.ir ships; yours stay on the device)
   tests/           unit tests, no hardware needed

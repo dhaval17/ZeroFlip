@@ -42,6 +42,8 @@ itself to the menu. The first module is [BadUSB](badusb/).
 | 128×64 screen with D-pad and back button | 1.3" SH1106 OLED HAT with joystick and keys | luma.oled, gpiod |
 | Battery | LiPo with a charger/UPS board (e.g. PiSugar) | — |
 
+The parts each module is built from are listed in [Tools.md](Tools.md).
+
 ## Goals
 
 - One menu-driven app on the small screen, usable without a keyboard or network.
@@ -69,6 +71,9 @@ Transmit, clone and emulate only on bands and devices you own or are allowed to 
 Radio rules differ by country; you are responsible for staying within yours.
 
 ZeroFlip is an independent project and is not affiliated with Flipper Devices Inc.
+
+Raspberry Pi is a trademark of Raspberry Pi Ltd, who likewise neither endorse nor
+are affiliated with this project.
 
 ## License
 

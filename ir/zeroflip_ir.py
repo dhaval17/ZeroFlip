@@ -11,32 +11,63 @@ and receiver wired up.
     ./zeroflip_ir.py send    remotes/tv.ir Power      # transmit it (needs hardware)
     ./zeroflip_ir.py learn   remotes/tv.ir Power      # record one button (needs hardware)
     ./zeroflip_ir.py read    remotes/tv.ir            # observe & save all (needs hardware)
+    ./zeroflip_ir.py monitor                          # watch live, save nothing
 """
 import argparse
 import os
 import subprocess
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import irfile  # noqa: E402
 import irproto  # noqa: E402
+import irscope  # noqa: E402
 
 TX_DEVICE = "/dev/lirc0"
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REMOTES_DIR = os.path.join(HERE, "remotes")
+
+
+def resolve_remote(name, remotes_dir=REMOTES_DIR):
+    """Where a remote file named `name` should live.
+
+    Remotes belong in remotes/, so a bare name goes there and gains a `.ir`
+    suffix: "sony-tv" becomes <repo>/ir/remotes/sony-tv.ir. That is the whole
+    point — nobody should have to type the directory every time.
+
+    A name that already carries a directory, or is absolute, is taken as given,
+    so a file can still be written anywhere deliberately. An extension that is
+    already there is left alone rather than being doubled up.
+    """
+    name = (name or "").strip()
+    if not name:
+        raise ValueError("a remote file name is required")
+
+    if os.path.isabs(name) or os.sep in name or (os.altsep and os.altsep in name):
+        path = name
+    else:
+        path = os.path.join(remotes_dir, name)
+
+    if not os.path.splitext(path)[1]:
+        path += ".ir"
+    return path
 
 
 def describe(signal):
     """A readable one-liner for a signal."""
     name = signal.get("name", "?")
     if signal.get("type") == "parsed":
-        return "%-20s %-10s address=0x%X command=0x%X" % (
+        return "%-24s %-10s address=0x%X command=0x%X" % (
             name, signal["protocol"], signal["address"], signal["command"])
     data = signal.get("data", [])
     decoded = irproto.decode(data)
     tail = "  -> %s a=0x%X c=0x%X" % (
         decoded["protocol"], decoded["address"], decoded["command"]) if decoded else ""
-    return "%-20s %-10s %d edges%s" % (name, "raw", len(data), tail)
+    return "%-24s %-10s %d edges%s" % (name, "raw", len(data), tail)
 
 
 def _find(signals, name):
@@ -107,6 +138,7 @@ def cmd_send(args):
 
 
 def cmd_learn(args):
+    path = resolve_remote(args.file)
     if not os.path.exists(args.device):
         raise SystemExit(
             "%s not found. Enable IR first (ZeroFlip menu: Infrared > Enable IR), "
@@ -130,15 +162,17 @@ def cmd_learn(args):
                       duty_cycle=irfile.DEFAULT_DUTY_CYCLE, data=timings)
         print("unknown protocol; saved as a raw capture (%d edges)" % len(timings))
 
-    signals = irfile.load(args.file) if os.path.exists(args.file) else []
+    signals = irfile.load(path) if os.path.exists(path) else []
     signals = [s for s in signals if s.get("name") != args.name] + [signal]
-    irfile.save(signals, args.file)
-    print("saved %r to %s" % (args.name, args.file))
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    irfile.save(signals, path)
+    print("saved %r to %s" % (args.name, path))
     return 0
 
 
 def cmd_read(args):
     """Observe IR for a while and save every distinct signal seen."""
+    path = resolve_remote(args.file)
     if not os.path.exists(args.device):
         raise SystemExit(
             "%s not found. Enable IR first (ZeroFlip menu: Infrared > Enable IR), "
@@ -162,15 +196,108 @@ def cmd_read(args):
     if not captured:
         raise SystemExit("nothing captured; check the wiring and try again")
 
-    existing = irfile.load(args.file) if os.path.exists(args.file) else []
+    existing = irfile.load(path) if os.path.exists(path) else []
     merged, added = merge_signals(existing, captured)
     print()
     for signal in captured:
         print("  " + describe(signal))
     print()
-    irfile.save(merged, args.file)
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    irfile.save(merged, path)
     print("saved %d new signal(s) to %s (%d already present)"
-          % (added, args.file, len(captured) - added))
+          % (added, path, len(captured) - added))
+    return 0
+
+
+def monitor_stream(lines, width=irscope.DEFAULT_WIDTH, out=None, pace=0.0):
+    """Draw every frame in `lines` as it arrives. Returns (frames, distinct).
+
+    Split out from the device handling so the display can be driven from a
+    saved capture as well as from a live receiver — see `--replay`. Nothing
+    here touches the disk.
+    """
+    out = out or sys.stdout
+    last_key = None
+    repeats = 0
+    frames = 0
+    seen = set()
+
+    for line in lines:
+        for frame in irproto.split_signal(parse_ir_ctl(line)):
+            decoded = irproto.decode(frame)
+            key = irscope.signal_key(decoded, frame)
+            frames += 1
+            seen.add(key)
+
+            if key == last_key:
+                repeats += 1
+            else:
+                if last_key is not None:
+                    out.write("\n")
+                last_key = key
+                repeats = 1
+            # A held button repeats its frame; rewrite the line in place with
+            # a count rather than scrolling the same signal away.
+            out.write("\r  " + irscope.format_line(
+                decoded, frame, repeats, time.strftime("%H:%M:%S"), width))
+            out.flush()
+            if pace:
+                time.sleep(pace)
+
+    return frames, len(seen)
+
+
+def cmd_monitor(args):
+    """Show signals as they arrive, and save nothing.
+
+    The counterpart to `read`: when you only want to know whether a remote is
+    talking, and what it is saying, watching is enough — there is no file to
+    name and nothing is written.
+    """
+    replay = getattr(args, "replay", None)
+    proc = None
+
+    if replay:
+        print("  ZeroFlip IR monitor - replaying %s - nothing is saved." % replay)
+        source = open(replay, "r", encoding="utf-8")
+    else:
+        if not os.path.exists(args.device):
+            raise SystemExit(
+                "%s not found. Enable IR first (ZeroFlip menu: Infrared > Enable "
+                "IR), reboot, and wire up the receiver." % args.device)
+        print("  ZeroFlip IR monitor - %s - nothing is saved." % args.device)
+        print("  Point a remote at the receiver. Ctrl-C to stop.")
+        # stdbuf keeps ir-ctl line-buffered through the pipe; without it the
+        # frames arrive in blocks and the display is no longer live.
+        proc = subprocess.Popen(
+            ["stdbuf", "-oL", "ir-ctl", "-d", args.device, "-r"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        source = proc.stdout
+    print()
+
+    frames = distinct = 0
+    try:
+        frames, distinct = monitor_stream(source, args.width, pace=args.pace)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if proc is not None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            if frames == 0:
+                err = (proc.stderr.read() or "").strip()
+                if err:
+                    print("ir-ctl: %s" % err, file=sys.stderr)
+        else:
+            source.close()
+        print()
+        print()
+        print("  Stopped. %d frame(s), %d distinct signal(s). Nothing was saved."
+              % (frames, distinct))
+    return 0
     return 0
 
 
@@ -206,6 +333,23 @@ def parse_ir_ctl(text):
     return [duration for _, duration in events]
 
 
+def capture_name(decoded, prefix="Captured"):
+    """A name for a signal nobody has named yet.
+
+    Both halves of the payload go in, labelled. The obvious shorter form —
+    protocol plus command — reads as a protocol: Sony's command 0x15 came out
+    as "Captured_SIRC_15", which looks exactly like the 15-bit SIRC variant
+    that this decoder also supports, and command 0x20 collided with SIRC20 the
+    same way. The a/c labels make that unambiguous, and carrying the address
+    keeps two devices answering on different addresses apart.
+
+    Names stay free of spaces: the menu's signal picker splits `list` output
+    on whitespace and takes the first field.
+    """
+    return "%s_%s_a%02X_c%02X" % (
+        prefix, decoded["protocol"], decoded["address"], decoded["command"])
+
+
 def process_capture(text, gap_us=12000, name_prefix="Captured"):
     """Parse an ir-ctl capture into named, de-duplicated signal dicts.
 
@@ -224,7 +368,7 @@ def process_capture(text, gap_us=12000, name_prefix="Captured"):
                 continue
             seen.add(key)
             signals.append(dict(
-                name="%s_%s_%X" % (name_prefix, decoded["protocol"], decoded["command"]),
+                name=capture_name(decoded, name_prefix),
                 type="parsed", **decoded))
         else:
             key = ("raw", tuple(frame))
@@ -282,13 +426,27 @@ def main(argv=None):
     s.set_defaults(func=cmd_send)
 
     s = sub.add_parser("learn", help="record one named button (needs hardware)")
-    s.add_argument("file")
+    s.add_argument("file", help="remote file; a bare name lands in remotes/")
     s.add_argument("name")
     s.add_argument("--timeout", type=float, default=15.0)
     s.set_defaults(func=cmd_learn)
 
+    s = sub.add_parser("monitor",
+                       help="show signals live without saving any (needs hardware)")
+    s.add_argument("--width", type=int, default=irscope.DEFAULT_WIDTH,
+                   help="characters of waveform to draw (default: %d; widen it "
+                        "on a roomy terminal to resolve long NEC frames)"
+                        % irscope.DEFAULT_WIDTH)
+    s.add_argument("--replay", metavar="FILE",
+                   help="draw a saved 'ir-ctl -r' capture instead of listening, "
+                        "so the display can be seen without a receiver")
+    s.add_argument("--pace", type=float, default=0.0, metavar="SECONDS",
+                   help="pause between frames, for watching a replay at a "
+                        "readable speed (default: 0)")
+    s.set_defaults(func=cmd_monitor)
+
     s = sub.add_parser("read", help="observe IR and save every signal seen (needs hardware)")
-    s.add_argument("file")
+    s.add_argument("file", help="remote file; a bare name lands in remotes/")
     s.add_argument("--duration", type=float, default=10.0,
                    help="seconds to observe (default: 10)")
     s.add_argument("--gap", type=int, default=12000,

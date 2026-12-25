@@ -46,6 +46,40 @@ zf_ok()    { printf '  %s%s%s\n' "$ZF_C_GREEN" "$*" "$ZF_C_RESET"; }
 # Wait for Enter. Guarded so EOF/`set -e` can't abort the caller.
 zf_pause() { local _x; read -rp "  Press Enter to continue... " _x || true; }
 
+# Ask for a line of text, and echo it.
+#
+#   zf_ask <prompt> [default]
+#
+# Returns non-zero when the user wants out, so every free-text prompt can be
+# stepped back from the way the numbered pickers can: "b" or "back" always
+# leaves, and so does a bare Enter when no default is given. With a default,
+# Enter accepts it instead. EOF (Ctrl-D) leaves too, rather than looping.
+#
+# The prompt goes to stderr, so this still reads correctly inside "$( )".
+zf_ask() {
+  local _a
+  read -rp "  $1 " _a || return 1
+  case "$_a" in b | B | back | BACK) return 1 ;; esac
+  if [[ -z $_a ]]; then
+    [[ -n ${2:-} ]] || return 1
+    _a="$2"
+  fi
+  printf '%s\n' "$_a"
+}
+
+# Run a command that the user is expected to end with Ctrl-C, without the
+# launcher's own INT trap tearing the whole app down at the same time.
+#
+# The trap is set to a no-op rather than to '' (ignore): a signal the shell
+# *catches* is reset to its default in the child, so the command still sees
+# the interrupt, whereas an ignored one would be inherited and the command
+# could never be stopped.
+zf_run_until_interrupt() {
+  trap ':' INT
+  "$@" || true
+  trap 'printf "\n"; exit 130' INT   # as set by zeroflip.sh
+}
+
 # Yes/no prompt. Returns success only on an explicit yes.
 zf_confirm() {
   local a

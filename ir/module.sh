@@ -124,7 +124,7 @@ ir_pick_signal() {
 }
 
 ir_menu() {
-  local d="$ZF_ROOT/ir" choice name
+  local d="$ZF_ROOT/ir" choice name f secs
   while true; do
     zf_banner
     zf_title "Infrared - learn and replay remotes"
@@ -136,10 +136,11 @@ ir_menu() {
    1)  Enable IR in boot config        (one-time; reboots)
    2)  IR status
    3)  Browse / inspect a remote       (no hardware needed)
-   4)  Observe & save signals          (watch the air, save what comes)
-   5)  Learn one named button          (press once, name it)
-   6)  Send a signal                   (needs the IR LED)
-   7)  Run module self-tests
+   4)  Monitor signals live            (watch only - nothing is saved)
+   5)  Observe & save signals          (watch the air, save what comes)
+   6)  Learn one named button          (press once, name it)
+   7)  Send a signal                   (needs the IR LED)
+   8)  Run module self-tests
    b)  Back
 
 MENU
@@ -150,23 +151,28 @@ MENU
       3) if ir_pick_signal; then
            echo; ( cd "$d" && python3 zeroflip_ir.py show "$IR_FILE" "$IR_SIGNAL" )
          fi; zf_pause ;;
-      4) echo; read -rp "  Save captures into which file (e.g. remotes/mine.ir): " f || true
-         [[ -z $f ]] && { zf_pause; continue; }
-         read -rp "  Observe for how many seconds [10]: " secs || true
+      4) echo
+         # Ends on Ctrl-C by design, so shield the launcher's INT trap.
+         zf_run_until_interrupt bash -c 'cd "$1" && python3 zeroflip_ir.py monitor' _ "$d"
+         zf_pause ;;
+      5) echo
+         f="$(zf_ask "Remote name, saved under remotes/ e.g. sony-tv (b=back):")" \
+           || continue
+         secs="$(zf_ask "Observe for how many seconds (b=back) [10]:" 10)" || continue
          [[ $secs =~ ^[0-9]+$ ]] || secs=10
          ( cd "$d" && python3 zeroflip_ir.py read "$f" --duration "$secs" ) || zf_err "Read failed."
          zf_pause ;;
-      5) echo; read -rp "  Save into which remote file (e.g. remotes/mine.ir): " f || true
-         [[ -z $f ]] && { zf_pause; continue; }
-         read -rp "  Name for the button: " name || true
-         [[ -z $name ]] && { zf_pause; continue; }
+      6) echo
+         f="$(zf_ask "Remote name, saved under remotes/ e.g. sony-tv (b=back):")" \
+           || continue
+         name="$(zf_ask "Name for the button (b=back):")" || continue
          ( cd "$d" && python3 zeroflip_ir.py learn "$f" "$name" ) || zf_err "Learn failed."
          zf_pause ;;
-      6) if ir_pick_signal; then
+      7) if ir_pick_signal; then
            echo; zf_info "Sending '$IR_SIGNAL'."
            ( cd "$d" && python3 zeroflip_ir.py send "$IR_FILE" "$IR_SIGNAL" ) || zf_err "Send failed."
          fi; zf_pause ;;
-      7) echo; ( cd "$d" && python3 -m unittest discover -s tests ) || zf_err "Tests failed."; zf_pause ;;
+      8) echo; ( cd "$d" && python3 -m unittest discover -s tests ) || zf_err "Tests failed."; zf_pause ;;
       b | B | q | Q) return 0 ;;
       *) ;;
     esac

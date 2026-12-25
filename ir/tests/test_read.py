@@ -96,3 +96,75 @@ class MergeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ResolveRemoteTests(unittest.TestCase):
+    """A bare name belongs in remotes/, so nobody types the directory twice."""
+
+    def test_bare_name_lands_in_remotes_with_an_ir_suffix(self):
+        path = zir.resolve_remote("sony-tv", "/r")
+        self.assertEqual(path, os.path.join("/r", "sony-tv.ir"))
+
+    def test_existing_suffix_is_not_doubled(self):
+        self.assertEqual(zir.resolve_remote("sony-tv.ir", "/r"),
+                         os.path.join("/r", "sony-tv.ir"))
+
+    def test_a_path_of_your_own_is_respected(self):
+        # Someone deliberately writing elsewhere should not be redirected.
+        self.assertEqual(zir.resolve_remote("/tmp/abs.ir", "/r"), "/tmp/abs.ir")
+        self.assertEqual(zir.resolve_remote("sub/dir/y.ir", "/r"), "sub/dir/y.ir")
+
+    def test_a_relative_path_still_gains_a_suffix(self):
+        self.assertEqual(zir.resolve_remote("sub/y", "/r"), "sub/y.ir")
+
+    def test_another_extension_is_left_alone(self):
+        self.assertEqual(zir.resolve_remote("mine.txt", "/r"),
+                         os.path.join("/r", "mine.txt"))
+
+    def test_surrounding_space_is_ignored(self):
+        self.assertEqual(zir.resolve_remote("  sony-tv  ", "/r"),
+                         os.path.join("/r", "sony-tv.ir"))
+
+    def test_an_empty_name_is_refused(self):
+        for bad in ("", "   ", None):
+            with self.assertRaises(ValueError):
+                zir.resolve_remote(bad, "/r")
+
+
+class CaptureNameTests(unittest.TestCase):
+    """Auto-generated names must not read as protocol variants."""
+
+    def test_labels_address_and_command(self):
+        self.assertEqual(
+            zir.capture_name({"protocol": "SIRC", "address": 0x01, "command": 0x15}),
+            "Captured_SIRC_a01_c15")
+
+    def test_sony_commands_no_longer_look_like_sirc_variants(self):
+        # 0x15 and 0x20 are exactly the numbers in SIRC15 and SIRC20.
+        for cmd in (0x15, 0x20):
+            name = zir.capture_name(
+                {"protocol": "SIRC", "address": 0x01, "command": cmd})
+            self.assertNotIn("SIRC_%X" % cmd, name)
+            self.assertNotIn("SIRC%X" % cmd, name)
+
+    def test_address_keeps_two_devices_apart(self):
+        one = zir.capture_name({"protocol": "NEC", "address": 0x04, "command": 0x08})
+        two = zir.capture_name({"protocol": "NEC", "address": 0x77, "command": 0x08})
+        self.assertNotEqual(one, two)
+
+    def test_wide_addresses_are_not_truncated(self):
+        name = zir.capture_name(
+            {"protocol": "NECext", "address": 0x1234, "command": 0x56})
+        self.assertIn("a1234", name)
+
+    def test_prefix_is_honoured(self):
+        name = zir.capture_name(
+            {"protocol": "NEC", "address": 0x04, "command": 0x08}, "TV")
+        self.assertTrue(name.startswith("TV_"))
+
+    def test_names_never_contain_spaces(self):
+        # The menu's picker takes the first whitespace-separated field.
+        for proto in ("NEC", "NECext", "Samsung32", "SIRC", "SIRC15", "SIRC20"):
+            name = zir.capture_name(
+                {"protocol": proto, "address": 0xAB, "command": 0xCD})
+            self.assertNotIn(" ", name)
