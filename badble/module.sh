@@ -259,6 +259,17 @@ badble_drop() {
   zf_pause
 }
 
+badble_forget() {
+  local d="$ZF_ROOT/$BADBLE_DIR_NAME" port
+  port="$(badble_port)"
+  echo
+  zf_warn "This erases every pairing saved on the board. Each phone or laptop must"
+  zf_warn "also remove \"ZeroFlip\" from its Bluetooth settings, then pair again."
+  zf_confirm "Erase all pairings?" || return
+  ( cd "$d" && python3 bridgectl.py --port "$port" forget ) || zf_err "Not erased."
+  zf_pause
+}
+
 # --- pairing ---------------------------------------------------------------
 
 badble_pair_help() {
@@ -419,6 +430,7 @@ MENU
   10)  Live type over Bluetooth               (your keys go straight there)
   11)  View send log                          (what was played, and when)
   12)  Run module self-tests
+  13)  Forget all pairings                    (when a target won't pair)
    b)  Back
 
 MENU
@@ -437,6 +449,7 @@ MENU
       10) badble_livetype ;;
       11) echo; ( cd "$d" && python3 zeroflip_badusb.py --show-log 20 ); zf_pause ;;
       12) echo; ( cd "$d" && python3 -m unittest discover -s tests ) || zf_err "Tests failed."; zf_pause ;;
+      13) badble_forget ;;
       b | B | q | Q) return 0 ;;
       *) ;;
     esac

@@ -16,6 +16,7 @@
 #                      S            ask the host to bond (encrypt the link)
 #                      H            name the connected host (HOST ...)
 #                      T            is the host listening? (PROBE ...)
+#                      F            forget every pairing (FORGOT)
 #     bridge -> host   READY | LINK up|down | LED <2 hex> | ERR <text>
 #
 # Copy this, boot.py and lib/adafruit_ble/ to the board's CIRCUITPY volume.
@@ -111,6 +112,7 @@ if ble.connected:
 ble.start_advertising(advert)
 
 linked = False
+paired = False
 leds = None
 buf = ""
 
@@ -219,6 +221,13 @@ while True:
         linked = ble.connected
         say("LINK up" if linked else "LINK down")
 
+    # Whether the link got as far as being encrypted, which tells a pairing
+    # that failed from a host that never got that far.
+    now_paired = any(c.paired for c in ble.connections)
+    if now_paired != paired:
+        paired = now_paired
+        say("PAIRED yes" if paired else "PAIRED no")
+
     # Advertise whenever nothing is connected, rather than only just after a
     # disconnect: a start_advertising() that failed once would otherwise leave
     # the bridge silent and unreachable for good.
@@ -305,6 +314,12 @@ while True:
                         say("SECURE paired=%s" % connection.paired)
                 except Exception as exc:
                     say("ERR pair failed: %s" % exc)
+        elif head == "F":
+            # Clears this side only: each host must remove "ZeroFlip" too, or
+            # it will keep offering a key the board no longer has.
+            drop_hosts()
+            _bleio.adapter.erase_bonding()
+            say("FORGOT")
         elif head == "X":
             dropped = drop_hosts()
             advertise()

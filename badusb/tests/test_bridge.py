@@ -55,9 +55,10 @@ class ReportOut:
     usage_page, usage, report = 1, 6, b"\x00"
 
 
-def run(commands, mode=1, radio=None):
+def run(commands, mode=1, radio=None, erased=None):
     """Feed commands to the firmware; return (lines said, report, boot)."""
     port, report_in, boot = Port(commands), ReportIn(), []
+    erased = [] if erased is None else erased
 
     class HIDService:
         protocol_mode = mode
@@ -75,7 +76,8 @@ def run(commands, mode=1, radio=None):
                                   start_advertising=lambda a: None)
     std = "adafruit_ble.services.standard"
     fakes = {
-        "_bleio": {"UUID": int},
+        "_bleio": {"UUID": int, "adapter": types.SimpleNamespace(
+            erase_bonding=lambda: erased.append(True))},
         "usb_cdc": {"data": port},
         "adafruit_ble": {"BLERadio": lambda: radio},
         "adafruit_ble.advertising": {},
@@ -120,6 +122,17 @@ class FirmwareTests(unittest.TestCase):
         said, _, _ = run("H\nD\n")
         self.assertTrue([x for x in said if x.startswith("HOST name=LAPTOP")], said)
         self.assertIn("out=True", said[-1])
+
+    def test_forget_erases_only_when_asked(self):
+        erased = []
+        run("P\nD\nH\nT\nX\n", erased=erased)
+        self.assertEqual(erased, [])
+        said, _, _ = run("F\n", erased=erased)
+        self.assertEqual((erased, said[-1]), ([True], "FORGOT"))
+
+    def test_says_when_the_link_is_encrypted(self):
+        said, _, _ = run("P\n")
+        self.assertEqual(said[:2], ["LINK up", "PAIRED yes"])
 
     def test_avoids_what_circuitpython_lacks(self):
         with open(CODE) as f:

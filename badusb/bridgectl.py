@@ -11,6 +11,7 @@ responding, Bluetooth link up, HID protocol mode.
     ./bridgectl.py ping            # exit 0 only if a host is connected
     ./bridgectl.py restart         # make the board run code.py again
     ./bridgectl.py drop            # disconnect the current host, advertise again
+    ./bridgectl.py forget          # erase every pairing saved on the board
     ./bridgectl.py watch           # follow LINK / LED lines until Ctrl-C
 
 One trap is worth knowing about. CircuitPython stops code.py and drops to the
@@ -237,6 +238,20 @@ def cmd_drop(args):
     return 0
 
 
+def cmd_forget(args):
+    """Erase the pairings saved on the board. Hosts must remove theirs too."""
+    try:
+        reply = ask(args.port, "F", tries=1, wait=10, want="FORGOT")
+    except blehid.BLEError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    if not reply:
+        print("the bridge did not confirm the erase", file=sys.stderr)
+        return 1
+    print("every pairing saved on the board is erased")
+    return 0
+
+
 def cmd_restart(args):
     """Make the board run code.py again after it has fallen to the REPL.
 
@@ -331,6 +346,7 @@ def main(argv=None):
     for name, fn in (("status", cmd_status), ("check", cmd_check),
                      ("ping", cmd_ping),
                      ("restart", cmd_restart), ("drop", cmd_drop),
+                     ("forget", cmd_forget),
                      ("watch", cmd_watch)):
         sp = sub.add_parser(name)
         sp.set_defaults(func=fn)

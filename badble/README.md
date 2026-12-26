@@ -147,6 +147,7 @@ If it is not subscribed, remove "ZeroFlip" on that machine and pair it again.
 | `/dev/ttyACM1` missing | `boot.py` deployed but the board has not been reset since |
 | No reply to a ping | `code.py` stopped — see *The REPL trap*; use `Restart the bridge` |
 | Advertising, nothing connects | Pair from the target; remove a stale "ZeroFlip" pairing there first |
+| Listed, but will not pair | Remove "ZeroFlip" on the target, then `Forget all pairings` here, so neither side offers an old key |
 | Target lists only "Unknown device" | Redeploy the firmware: older copies sent the name in a second packet that is easily missed. Nameless entries can also be neighbours' devices, so pick only "ZeroFlip" |
 | Connected, but nothing types | `Bridge status` names the host and says whether it is subscribed; see *Connected is not listening* |
 | Letters come out inverted | Caps Lock at the target; the player reads the LED report and corrects it |
