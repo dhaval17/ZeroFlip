@@ -55,11 +55,10 @@ So the two modules are mutually exclusive, and switching between them costs a
 reboot. `BadBLE > Enable USB host mode` writes the overlay and offers the reboot;
 `BadUSB > Enable USB gadget mode` switches back.
 
-> **Never disable an overlay in `config.txt` by prefixing a `#`.** The firmware's
-> parser reads `dtoverlay=` even inside a comment, so a commented-out line still
-> applies — a comment naming the other mode once silently overrode the real
-> setting below it. The module breaks the keyword instead
-> (`# disabled-by-zeroflip_dtoverlay=…`).
+> **Do not disable an overlay in `config.txt` by prefixing a `#`.** On this Pi a
+> comment naming the other mode was seen to override the real setting below it.
+> Switching therefore removes the other mode's line; the timestamped backup next
+> to the config keeps it.
 
 You also need a USB OTG adapter to plug the board into the Pi's micro-USB port.
 
@@ -71,7 +70,7 @@ You also need a USB OTG adapter to plug the board into the Pi's micro-USB port.
    `CIRCUITPY/lib/`. The bridge cannot run without it, and `Bridge status` says
    so plainly if it is missing.
 3. `BadBLE > Deploy bridge firmware` copies `code.py` and `boot.py` across.
-4. **Reset the board once.** `boot.py` only runs at power-on, so the second
+4. **Unplug the board and plug it back in**, or tap reset *once*. `boot.py` only runs at power-on, so the second
    serial — the data one the Pi sends reports over — does not exist until it has.
 
 ## The REPL trap
@@ -102,6 +101,22 @@ that speaks Bluetooth.
 `BadBLE > Pair a target` prints this and then follows the link live, so a
 pairing can be watched as it lands.
 
+Pairing, and typing `demo_hello` in full, has been tested on Windows and on Linux
+(the Pi's own Bluetooth). An iPhone paired, but typing into it was not tested;
+macOS and Android are untried.
+
+**One host at a time.** Whichever paired device connects first holds the bridge,
+and nothing else can see it until that device lets go. Turn Bluetooth off on the
+others, or use `Drop the connected host`.
+
+**If Windows lists ZeroFlip but will not connect**, clear both sides and start again:
+
+1. `BadBLE > Forget all pairings`.
+2. In Device Manager, *View > Show hidden devices*, uninstall every ZeroFlip entry
+   under Bluetooth and Keyboards. Remove it in Settings too if it is still there.
+3. Restart Windows, then add ZeroFlip again. It may take a few tries: attempts
+   that fail drop after 10 seconds.
+
 ## Playing a payload
 
 ```bash
@@ -110,9 +125,12 @@ python3 zeroflip_badusb.py --transport ble --target windows payloads/windows/dem
 python3 livetype.py --transport ble --target windows     # type straight at it
 ```
 
-Or from the menu: `BadBLE > Play a payload over Bluetooth`. It refuses to send
-unless the bridge reports a connected host, so a payload is never typed into a
-radio with nothing paired to it. Set the **Target OS** first — it is shared with
+Or from the menu: `BadBLE > Play a payload over Bluetooth`. It names the connected
+host first, and refuses to send unless that host is taking keystrokes. The command
+line does not check this, so run `python3 bridgectl.py check` first.
+
+The board confirms each key press before the next is sent, so a payload that
+finishes was sent in full, and one that loses its target stops with an error. Set the **Target OS** first — it is shared with
 BadUSB, so a payload built for macOS will use the wrong modifiers on Windows.
 
 ## HID protocol mode
@@ -123,7 +141,8 @@ it watches only the boot keyboard characteristic and ignores the other entirely.
 A bridge that always wrote to the report characteristic would succeed locally and
 send nothing — the quietest possible failure. `code.py` reads the mode and routes
 accordingly, and `Bridge status` prints it, because "keystrokes vanish on one
-particular host" otherwise looks like magic.
+particular host" otherwise looks like magic. No host tested so far has asked for
+Boot Protocol, so that path is covered only by a simulated test.
 
 ## Connected is not listening
 
@@ -150,5 +169,6 @@ If it is not subscribed, remove "ZeroFlip" on that machine and pair it again.
 | Listed, but will not pair | Remove "ZeroFlip" on the target, then `Forget all pairings` here, so neither side offers an old key |
 | Target lists only "Unknown device" | Redeploy the firmware: older copies sent the name in a second packet that is easily missed. Nameless entries can also be neighbours' devices, so pick only "ZeroFlip" |
 | Connected, but nothing types | `Bridge status` names the host and says whether it is subscribed; see *Connected is not listening* |
+| Text goes to the wrong device | Another paired device holds the bridge; `Bridge status` names it |
 | Letters come out inverted | Caps Lock at the target; the player reads the LED report and corrects it |
 | Wrong symbols | Target OS or keymap mismatch — the host's layout must be US |

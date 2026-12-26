@@ -79,12 +79,9 @@ badble_enable_host_mode() {
 
   cp -a "$cfg" "$cfg.zeroflip.bak-$(date +%Y%m%d-%H%M%S)"
 
-  # Comment out any peripheral-mode line BadUSB left behind, so the two do not
-  # both apply. Note the sed only touches the overlay keyword itself: the
-  # firmware's parser reads dtoverlay= even inside a comment, so a line is
-  # disabled by breaking the keyword, never by prefixing a hash and leaving
-  # "dtoverlay=" readable behind it.
-  sed -i -E 's/^([[:space:]]*)(dtoverlay=dwc2([[:space:],].*)?dr_mode=peripheral)/\1# disabled-by-zeroflip_\2/' "$cfg"
+  # Take out BadUSB's peripheral-mode line rather than commenting it out: a
+  # commented overlay has been seen to still apply. The backup keeps it.
+  sed -i -E '/^[[:space:]]*dtoverlay=dwc2([[:space:],].*)?dr_mode=peripheral/d' "$cfg"
 
   printf '\n[all]\n%s\ndtoverlay=dwc2,dr_mode=host\n' "$BADBLE_MARKER" >> "$cfg"
   zf_ok "Added to $cfg:"
@@ -219,7 +216,8 @@ badble_deploy() {
   echo
   zf_warn "boot.py only runs at power-on, so if the data serial was not already"
   zf_warn "enabled the board needs ONE reset before $(badble_port) appears."
-  zf_info "Reset it by tapping the board's reset button twice, or unplugging it."
+  zf_info "Unplug it and plug it back in, or tap its reset button ONCE (twice"
+  zf_info "starts the bootloader instead)."
   zf_pause
 }
 
@@ -304,13 +302,14 @@ badble_pair_help() {
 
 # --- playing payloads ------------------------------------------------------
 
-# True once the bridge reports a connected host, so we never type into a radio
-# with nothing paired to it.
+# True if a host is connected and taking keystrokes; names it, since any paired
+# phone or laptop in range may be the one holding the bridge.
 badble_linked() {
-  local port
-  port="$(badble_port)"
-  ( cd "$ZF_ROOT/$BADBLE_DIR_NAME" && python3 bridgectl.py --port "$port" ping ) \
-    >/dev/null 2>&1
+  local out name
+  out="$(cd "$ZF_ROOT/$BADBLE_DIR_NAME" &&
+    python3 bridgectl.py --port "$(badble_port)" check 2>/dev/null)" || return 1
+  name="${out#*name=}"
+  zf_info "Connected to: ${name%% |*}"
 }
 
 badble_pick() {
@@ -364,7 +363,7 @@ badble_pick() {
   fi
 
   if ! badble_linked; then
-    zf_err "No paired host is connected to the bridge."
+    zf_err "No host is connected and taking keystrokes."
     echo
     badble_status
     echo
@@ -386,7 +385,7 @@ badble_livetype() {
   t="$(badusb_get_target 2>/dev/null || echo linux)"
   echo
   if ! badble_linked; then
-    zf_err "No paired host is connected to the bridge."
+    zf_err "No host is connected and taking keystrokes."
     zf_info "Use 'Pair a target' first, or 'Restart the bridge'."
     zf_pause; return
   fi

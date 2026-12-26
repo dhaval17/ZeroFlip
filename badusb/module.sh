@@ -68,6 +68,8 @@ badusb_enable_gadget_mode() {
   zf_confirm "Add the overlay to $cfg?" || { zf_info "No changes made."; zf_pause; return; }
 
   cp -a "$cfg" "$cfg.zeroflip.bak-$(date +%Y%m%d-%H%M%S)"
+  # BadBLE's host-mode line would otherwise stay behind and compete with this.
+  sed -i -E '/^[[:space:]]*dtoverlay=dwc2([[:space:],].*)?dr_mode=host/d' "$cfg"
   printf '\n[all]\n%s\ndtoverlay=dwc2,dr_mode=peripheral\n' "$ZF_OVERLAY_MARKER" >> "$cfg"
   zf_ok "Added to $cfg:"
   printf '      [all]\n      %s\n      dtoverlay=dwc2,dr_mode=peripheral\n' "$ZF_OVERLAY_MARKER"
