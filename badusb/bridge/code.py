@@ -13,6 +13,7 @@
 #                      P            ping
 #                      D            diagnostics
 #                      X            drop the connected host and advertise again
+#                      S            ask the host to bond (encrypt the link)
 #     bridge -> host   READY | LINK up|down | LED <2 hex> | ERR <text>
 #
 # Copy this, boot.py and lib/adafruit_ble/ to the board's CIRCUITPY volume.
@@ -44,6 +45,24 @@ port.timeout = 0
 # more reports get read, and the board looks dead while appearing connected.
 port.write_timeout = 0
 port.reset_input_buffer()
+
+
+def unhex(text):
+    """Decode an even-length hex string to bytes.
+
+    CircuitPython's `bytes` has no `fromhex()` - it is a CPython-only
+    classmethod - so this does it by hand. Reaching for it here cost a whole
+    test session: bytes.fromhex() raises AttributeError rather than the
+    ValueError the caller was catching, so every report killed code.py
+    outright and the board looked merely unresponsive.
+    """
+    text = text.strip()
+    if len(text) % 2:
+        raise ValueError("odd number of hex digits")
+    out = bytearray(len(text) // 2)
+    for i in range(0, len(text), 2):
+        out[i // 2] = int(text[i:i + 2], 16)   # ValueError on a bad digit
+    return bytes(out)
 
 
 def say(line):
@@ -171,9 +190,33 @@ while True:
                 mode = hid.protocol_mode
             except Exception as exc:
                 mode = "err:%s" % exc
-            say("DIAG mode=%s linked=%s conns=%d adv=%s boot_in=%s kbd=%s" % (
-                mode, linked, len(ble.connections), ble.advertising,
-                hid.boot_keyboard_in is not None, keyboard is not None))
+            bonds = []
+            for connection in ble.connections:
+                try:
+                    bonds.append("1" if connection.paired else "0")
+                except Exception as exc:
+                    bonds.append("?%s" % exc)
+            say("DIAG mode=%s linked=%s conns=%d adv=%s paired=%s "
+                "boot_in=%s kbd=%s" % (
+                    mode, linked, len(ble.connections), ble.advertising,
+                    ",".join(bonds) if bonds else "-",
+                    hid.boot_keyboard_in is not None, keyboard is not None))
+        elif head == "S":
+            # Ask the central to bond. Normally the host starts this when it
+            # first reads an HID service, but a connection that came up
+            # without it stays unencrypted, and Windows then declines to
+            # subscribe to the report characteristic at all.
+            if not ble.connections:
+                say("ERR nothing connected")
+            for connection in ble.connections:
+                try:
+                    if connection.paired:
+                        say("SECURE already paired")
+                    else:
+                        connection.pair(bond=True)
+                        say("SECURE paired=%s" % connection.paired)
+                except Exception as exc:
+                    say("ERR pair failed: %s" % exc)
         elif head == "X":
             dropped = drop_hosts()
             advertise()
@@ -181,9 +224,9 @@ while True:
         elif head == "R":
             body = line[1:].strip()
             try:
-                report = bytes.fromhex(body)
-            except ValueError:
-                say("ERR bad hex: %s" % body)
+                report = unhex(body)
+            except Exception as exc:
+                say("ERR bad hex %r: %s" % (body, exc))
                 continue
             if len(report) != REPORT_LEN:
                 say("ERR report is %d bytes, want %d" % (len(report), REPORT_LEN))

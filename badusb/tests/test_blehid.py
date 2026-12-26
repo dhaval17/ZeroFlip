@@ -86,3 +86,104 @@ class SurfaceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FakeSerial:
+    """Stands in for the bridge's serial port, so a send can be tested.
+
+    Records what was written and replays queued reply lines, which is enough
+    to cover the two halves the real hardware proved were not covered: a
+    report that the bridge rejects, and one it accepts.
+    """
+
+    def __init__(self, replies=()):
+        self.written = []
+        self._pending = list(replies)
+
+    # -- the bits BLEKeyboard uses --
+    @property
+    def in_waiting(self):
+        return len(self._pending)
+
+    def write(self, data):
+        self.written.append(data)
+        return len(data)
+
+    def flush(self):
+        pass
+
+    def readline(self):
+        if not self._pending:
+            return b""
+        return (self._pending.pop(0) + "\n").encode()
+
+    def close(self):
+        pass
+
+
+class SendTests(unittest.TestCase):
+    """A rejected report must not pass for a keystroke."""
+
+    def _keyboard(self, replies=()):
+        kbd = blehid.BLEKeyboard(port="/dev/null", press_delay=0)
+        kbd._serial = FakeSerial(replies)
+        return kbd
+
+    def test_a_clean_send_writes_the_report_and_raises_nothing(self):
+        kbd = self._keyboard()
+        kbd.tap(0, [0x04])
+        self.assertEqual(kbd._serial.written[0], b"R 0000040000000000\n")
+
+    def test_an_error_reply_raises_rather_than_being_discarded(self):
+        # This is the regression that mattered: the bridge rejected every
+        # report and the player still reported the payload as completed.
+        kbd = self._keyboard(["ERR bad hex 'xx': invalid syntax"])
+        with self.assertRaises(blehid.BLEError) as caught:
+            kbd.tap(0, [0x04])
+        self.assertIn("bad hex", str(caught.exception))
+
+    def test_a_bridge_loop_error_also_raises(self):
+        kbd = self._keyboard(["ERR loop: type object 'bytes' has no attribute 'fromhex'"])
+        with self.assertRaises(blehid.BLEError):
+            kbd.tap(0, [0x04])
+
+    def test_an_error_is_not_re_raised_on_the_next_send(self):
+        kbd = self._keyboard(["ERR transient"])
+        with self.assertRaises(blehid.BLEError):
+            kbd.tap(0, [0x04])
+        kbd.tap(0, [0x05])          # must not raise again
+
+    def test_led_and_link_lines_are_still_acted_on(self):
+        kbd = self._keyboard(["LINK up", "LED 02"])
+        kbd.tap(0, [0x04])
+        self.assertTrue(kbd.linked)
+        self.assertEqual(kbd.read_leds(), 0x02)
+
+
+class WireFormatTests(unittest.TestCase):
+    """What the host sends must be what the bridge can decode."""
+
+    @staticmethod
+    def _unhex(text):
+        """The bridge's decoder, mirrored. CircuitPython has no bytes.fromhex."""
+        text = text.strip()
+        if len(text) % 2:
+            raise ValueError("odd number of hex digits")
+        out = bytearray(len(text) // 2)
+        for i in range(0, len(text), 2):
+            out[i // 2] = int(text[i:i + 2], 16)
+        return bytes(out)
+
+    def test_the_bridge_can_decode_everything_the_host_encodes(self):
+        import itertools
+        for mod in (0, 1, 0x0F, 0xFF):
+            for keys in ([], [4], [4, 5, 6], [0x39], list(range(4, 10))):
+                report = hid.build_report(mod, keys)
+                body = blehid.encode_report(report).split()[1]
+                self.assertEqual(self._unhex(body), report,
+                                 "round trip failed for %r/%r" % (mod, keys))
+
+    def test_the_encoding_is_upper_case_hex_of_the_right_length(self):
+        body = blehid.encode_report(hid.build_report(0, [0x04])).split()[1]
+        self.assertEqual(len(body), hid.REPORT_LEN * 2)
+        self.assertEqual(body, body.upper())

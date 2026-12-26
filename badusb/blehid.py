@@ -103,6 +103,7 @@ class BLEKeyboard:
         self.connect_timeout = connect_timeout
         self._serial = None
         self._leds = None
+        self._error = None
         self.linked = False
 
     # -- lifecycle --
@@ -203,6 +204,13 @@ class BLEKeyboard:
         self._serial.write(encode_report(report).encode())
         self._serial.flush()
         self._drain()
+        # A report the bridge could not deliver must not pass for a keystroke.
+        # Without this the player typed a whole payload into a bridge that was
+        # rejecting every single report, and still reported "completed": the
+        # ERR lines came back down this pipe and were quietly discarded.
+        if self._error is not None:
+            error, self._error = self._error, None
+            raise BLEError("the bridge rejected a report: %s" % error)
 
     def _drain(self):
         """Read whatever the bridge has said, without blocking on it."""
@@ -215,3 +223,5 @@ class BLEKeyboard:
                 self._leds = value
             elif kind == "link":
                 self.linked = value
+            elif kind == "err":
+                self._error = value
