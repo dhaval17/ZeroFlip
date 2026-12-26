@@ -98,6 +98,10 @@ for device in hid.devices:
 
 advert = ProvideServicesAdvertisement(hid)
 advert.appearance = APPEARANCE_KEYBOARD
+# By default the name goes only in the scan response, a second packet that a
+# scanner can miss, and then lists the board as an unknown device. Flags,
+# appearance, service and this name come to 21 of the 31 bytes allowed.
+advert.complete_name = NAME
 
 ble = adafruit_ble.BLERadio()
 ble.name = NAME
@@ -117,18 +121,32 @@ next_advert = 0.0
 ADVERT_RETRY = 1.0
 
 
+#: True while "ZeroFlip" itself is being advertised. Not ble.advertising: see
+#: advertise().
+on_air = False
+
+
 def advertise():
-    """Advertise if nothing is connected, at most once a second."""
-    global next_advert
+    """Make sure it is ZeroFlip being advertised, at most once a second.
+
+    Once any host has bonded, CircuitPython advertises for its own BLE workflow
+    whenever nothing is connected: no name, and an address that keeps changing,
+    so a laptop lists a string of "Unknown device" entries. ble.advertising is
+    True for that as well, so it must not be used to decide there is nothing to
+    do. Starting our own replaces it, and is refused as "Already advertising"
+    only when ours is the one running.
+    """
+    global next_advert, on_air
     now = time.monotonic()
     if now < next_advert:
         return
     try:
-        if ble.advertising:
-            return
         ble.start_advertising(advert)
+        on_air = True
     except Exception as exc:
-        say("ERR cannot advertise: %s" % exc)
+        on_air = "Already advertising" in str(exc)
+        if not on_air:
+            say("ERR cannot advertise: %s" % exc)
     finally:
         next_advert = now + ADVERT_RETRY
 
@@ -204,7 +222,9 @@ while True:
     # Advertise whenever nothing is connected, rather than only just after a
     # disconnect: a start_advertising() that failed once would otherwise leave
     # the bridge silent and unreachable for good.
-    if not linked:
+    if linked:
+        on_air = False
+    else:
         advertise()
 
     # --- lock-key state the paired host sends back ---
@@ -245,7 +265,7 @@ while True:
                     bonds.append("?%s" % exc)
             say("DIAG mode=%s linked=%s conns=%d adv=%s paired=%s "
                 "out=%s kbd=%s" % (
-                    mode, linked, len(ble.connections), ble.advertising,
+                    mode, linked, len(ble.connections), on_air,
                     ",".join(bonds) if bonds else "-",
                     leds_out is not None, keyboard is not None))
         elif head == "H":

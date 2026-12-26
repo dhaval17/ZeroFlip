@@ -55,7 +55,7 @@ class ReportOut:
     usage_page, usage, report = 1, 6, b"\x00"
 
 
-def run(commands, mode=1):
+def run(commands, mode=1, radio=None):
     """Feed commands to the firmware; return (lines said, report, boot)."""
     port, report_in, boot = Port(commands), ReportIn(), []
 
@@ -70,7 +70,7 @@ def run(commands, mode=1):
         types.SimpleNamespace(characteristics=[name])])
     conn = types.SimpleNamespace(paired=True, disconnect=lambda: None,
                                  _bleio_connection=link)
-    radio = types.SimpleNamespace(connected=True, connections=[conn],
+    radio = radio or types.SimpleNamespace(connected=True, connections=[conn],
                                   advertising=False,
                                   start_advertising=lambda a: None)
     std = "adafruit_ble.services.standard"
@@ -126,6 +126,37 @@ class FirmwareTests(unittest.TestCase):
             attrs = {n.attr for n in ast.walk(ast.parse(f.read()))
                      if isinstance(n, ast.Attribute)}
         self.assertNotIn("fromhex", attrs)
+
+
+class IdleRadio:
+    """Nothing connected, and CircuitPython's own advertising running."""
+    connected, connections, advertising = False, [], True
+
+    def __init__(self):
+        self.ours, self.starts = False, 0
+
+    def start_advertising(self, advert):
+        self.advert = advert
+        self.starts += 1
+        if self.starts == 1:
+            return                  # at boot; the workflow then takes over
+        if self.ours:
+            raise RuntimeError("Already advertising.")
+        self.ours = True
+
+
+class AdvertisingTests(unittest.TestCase):
+    def test_takes_over_from_circuitpythons_own_advertising(self):
+        radio = IdleRadio()
+        said, _, _ = run("D\n", radio=radio)
+        self.assertTrue(radio.ours, "still nameless on the air")
+        self.assertIn("adv=True", said[-1])
+        self.assertFalse([x for x in said if x.startswith("ERR")], said)
+
+    def test_the_name_is_in_the_main_packet(self):
+        radio = IdleRadio()
+        run("D\n", radio=radio)
+        self.assertEqual(radio.advert.complete_name, "ZeroFlip")
 
 
 class VerdictTests(unittest.TestCase):
