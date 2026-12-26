@@ -62,6 +62,16 @@ IDENTITIES = {
 }
 IDENTITY_FILE = "/identity.txt"
 
+# What to ask the host for, in milliseconds, once a link is up. Real keyboards
+# ask for something in this region; a host is free to refuse.
+#
+# A slow link does more than drag: a key press and its release land in
+# different connection events, and a host that waits long enough for the
+# release decides the key is held and starts repeating it - which is how
+# "Hello" arrives as "Heeeeello". It also saturates the radio's send queue, so
+# each report blocks for a whole interval and a payload crawls.
+FAST_INTERVAL_MS = 11.25
+
 port = usb_cdc.data
 if port is None:
     # boot.py only runs at power-on, so a freshly copied boot.py needs one
@@ -94,6 +104,34 @@ def unhex(text):
     for i in range(0, len(text), 2):
         out[i // 2] = int(text[i:i + 2], 16)   # ValueError on a bad digit
     return bytes(out)
+
+
+def interval():
+    """The live connection interval in ms, or "-" when nothing is connected."""
+    for connection in ble.connections:
+        try:
+            return connection.connection_interval
+        except Exception as exc:
+            return "?%s" % exc
+    return "-"
+
+
+def ask_for_a_fast_link():
+    """Ask the host to talk to us often. It decides; we only report back.
+
+    Nothing here raises past the caller: a refused or unsupported request
+    leaves a working, if sluggish, link, which beats dropping the bridge.
+    """
+    for connection in ble.connections:
+        try:
+            before = connection.connection_interval
+            connection.connection_interval = FAST_INTERVAL_MS
+            # The getter waits for the host's answer, so this is what it gave
+            # us, not what we asked for.
+            say("INTERVAL was=%s now=%s" % (before,
+                                            connection.connection_interval))
+        except Exception as exc:
+            say("INTERVAL refused %s" % exc)
 
 
 def say(line):
@@ -271,6 +309,8 @@ while True:
     if ble.connected != linked:
         linked = ble.connected
         say("LINK up" if linked else "LINK down")
+        if linked:
+            ask_for_a_fast_link()
 
     # Whether the link got as far as being encrypted, which tells a pairing
     # that failed from a host that never got that far.
@@ -324,10 +364,11 @@ while True:
                 except Exception as exc:
                     bonds.append("?%s" % exc)
             say("DIAG mode=%s id=%s linked=%s conns=%d adv=%s paired=%s "
-                "out=%s kbd=%s name=%s" % (
+                "out=%s kbd=%s int=%s name=%s" % (
                     mode, identity, linked, len(ble.connections), on_air,
                     ",".join(bonds) if bonds else "-",
-                    leds_out is not None, keyboard is not None, NAME))
+                    leds_out is not None, keyboard is not None,
+                    interval(), NAME))
         elif head == "H":
             # "Connected" does not say to what: any bonded phone or laptop in
             # range can take the slot. The host's own name settles it.

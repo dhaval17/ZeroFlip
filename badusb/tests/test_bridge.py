@@ -57,13 +57,40 @@ class ReportOut:
     usage_page, usage, report = 1, 6, b"\x00"
 
 
-def make_radio():
+class Connection:
+    """A fake connection whose interval the host, not the bridge, settles."""
+    paired = True
+
+    def __init__(self, interval=100.0, granted=None, refuse=False):
+        self._interval = interval
+        self._granted = interval if granted is None else granted
+        self._refuse = refuse
+        self.asked = []
+        name = types.SimpleNamespace(uuid=0x2A00, value=b"LAPTOP")
+        self._bleio_connection = types.SimpleNamespace(
+            discover_remote_services=lambda uuids: [
+                types.SimpleNamespace(characteristics=[name])])
+
+    @property
+    def connection_interval(self):
+        if self._refuse:
+            raise RuntimeError("not supported")
+        return self._interval
+
+    @connection_interval.setter
+    def connection_interval(self, value):
+        self.asked.append(value)
+        if self._refuse:
+            raise RuntimeError("refused")
+        self._interval = self._granted
+
+    def disconnect(self):
+        pass
+
+
+def make_radio(conn=None):
     """A fake BLERadio with one paired host connected."""
-    name = types.SimpleNamespace(uuid=0x2A00, value=b"LAPTOP")
-    link = types.SimpleNamespace(discover_remote_services=lambda uuids: [
-        types.SimpleNamespace(characteristics=[name])])
-    conn = types.SimpleNamespace(paired=True, disconnect=lambda: None,
-                                 _bleio_connection=link)
+    conn = conn or Connection()
     return types.SimpleNamespace(connected=True, connections=[conn],
                                  advertising=False,
                                  start_advertising=lambda a: None)
@@ -143,6 +170,31 @@ class FirmwareTests(unittest.TestCase):
         self.assertTrue([x for x in said if x.startswith("HOST name=LAPTOP")], said)
         self.assertIn("out=True", said[-1])
 
+    def test_a_slow_link_is_asked_to_speed_up(self):
+        # A slow link makes the host repeat keys, so this is not cosmetic.
+        conn = Connection(interval=100.0, granted=11.25)
+        said, _, _ = run("D\n", radio=make_radio(conn))
+        self.assertEqual(conn.asked, [11.25])
+        self.assertIn("INTERVAL was=100.0 now=11.25", said)
+        self.assertIn("int=11.25", said[-1])
+
+    def test_the_host_decides_and_the_bridge_reports_what_it_got(self):
+        # Asking is not getting: the granted interval is what gets reported.
+        conn = Connection(interval=100.0, granted=48.75)
+        said, _, _ = run("D\n", radio=make_radio(conn))
+        self.assertIn("INTERVAL was=100.0 now=48.75", said)
+        self.assertIn("int=48.75", said[-1])
+
+    def test_a_refused_interval_leaves_the_bridge_working(self):
+        # An older host may not support the request at all; keystrokes must
+        # still get through, sluggishly, rather than the bridge falling over.
+        conn = Connection(refuse=True)
+        said, report, _ = run("R 0000040000000000\nD\n", radio=make_radio(conn))
+        self.assertEqual(report, [self.KEY_A])
+        self.assertTrue([x for x in said if x.startswith("INTERVAL refused")], said)
+        self.assertFalse([x for x in said if x.startswith("ERR")], said)
+        self.assertIn("int=?", said[-1])
+
     def test_diag_ends_with_the_advertised_name(self):
         # bridgectl reads it from here, and a name may contain spaces, so it
         # has to come last on the line.
@@ -199,7 +251,8 @@ class FirmwareTests(unittest.TestCase):
 
     def test_says_when_the_link_is_encrypted(self):
         said, _, _ = run("P\n")
-        self.assertEqual(said[:2], ["LINK up", "PAIRED yes"])
+        self.assertEqual(said[0], "LINK up")
+        self.assertLess(said.index("LINK up"), said.index("PAIRED yes"))
 
     def test_avoids_what_circuitpython_lacks(self):
         with open(CODE) as f:

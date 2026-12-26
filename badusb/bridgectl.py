@@ -110,7 +110,8 @@ def board_present():
 
 def advertised_name(diag):
     """The name from a DIAG line, which ends with it because a name has spaces."""
-    _, sep, name = diag.partition("name=")
+    # rpartition, so a name= inside an earlier field cannot win.
+    _, sep, name = diag.rpartition("name=")
     name = name.strip()
     return name if sep and name else "the bridge"
 

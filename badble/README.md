@@ -129,8 +129,11 @@ Or from the menu: `BadBLE > Play a payload over Bluetooth`. It names the connect
 host first, and refuses to send unless that host is taking keystrokes. The command
 line does not check this, so run `python3 bridgectl.py check` first.
 
-The board confirms each key press before the next is sent, so a payload that
-finishes was sent in full, and one that loses its target stops with an error. Set the **Target OS** first — it is shared with
+The board confirms each key press before the next is sent, which keeps the
+player from closing the port on a queue the radio has not drained and stops it
+when the target disappears. It is **not** proof of delivery: the bridge
+confirms that it handed the report to the radio, not that the host acted on it.
+A run that ends cleanly can still have typed the wrong thing. Set the **Target OS** first — it is shared with
 BadUSB, so a payload built for macOS will use the wrong modifiers on Windows.
 
 ## HID protocol mode
@@ -195,6 +198,26 @@ Changing identity does not change the board's Bluetooth address, so an already
 paired target may keep the bond and simply show the new name. If it does not,
 remove it on the target and pair again.
 
+## Link speed, and why it garbles text
+
+A keyboard needs the host to talk to it often. The bridge asks for an 11.25 ms
+connection interval as soon as a link comes up, and reports what the host
+actually granted as `int=…` on the `Bridge status` line — asking is not
+getting. Windows granted 30 ms here; a host may refuse the request entirely,
+which the bridge reports and carries on from.
+
+A slow interval is not merely sluggish, it corrupts what gets typed:
+
+- A key press and its release land in **different connection events**. A host
+  that waits long enough for the release decides the key is held and starts
+  repeating it, so `Hello` arrives as `Heeeeello`.
+- The radio's send queue saturates, so each report blocks for a whole interval.
+  Measured on a Windows laptop before the request was added: 58–96 ms per
+  report, against 1.4–1.9 ms after, and a 92-character payload took 21 seconds
+  instead of about 6.
+
+If text comes out repeated or with characters missing, check `int=…` first.
+
 ## Troubleshooting
 
 | Symptom | Likely cause |
@@ -207,5 +230,7 @@ remove it on the target and pair again.
 | Target lists only "Unknown device" | Redeploy the firmware: older copies sent the name in a second packet that is easily missed. Nameless entries can also be neighbours' devices, so pick only "ZeroFlip" |
 | Connected, but nothing types | `Bridge status` names the host and says whether it is subscribed; see *Connected is not listening* |
 | Text goes to the wrong device | Another paired device holds the bridge; `Bridge status` names it |
+| Letters repeat (`Heeeeello`) | Slow connection interval; check `int=…` in `Bridge status` — see *Link speed* |
+| Characters missing from the middle | Same cause as repeats; if it survives a fast `int=…`, it is something else and not yet explained |
 | Letters come out inverted | Caps Lock at the target; the player reads the LED report and corrects it |
 | Wrong symbols | Target OS or keymap mismatch — the host's layout must be US |
