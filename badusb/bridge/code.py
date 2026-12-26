@@ -11,6 +11,8 @@
 # Protocol (see badusb/blehid.py for the other half):
 #     host -> bridge   R <16 hex>   send this report
 #                      P            ping
+#                      D            diagnostics
+#                      X            drop the connected host and advertise again
 #     bridge -> host   READY | LINK up|down | LED <2 hex> | ERR <text>
 #
 # Copy this, boot.py and lib/adafruit_ble/ to the board's CIRCUITPY volume.
@@ -86,16 +88,44 @@ linked = False
 leds = None
 buf = ""
 
+def advertise():
+    """Advertise, unless already doing so. Safe to call in the main loop."""
+    if ble.advertising:
+        return
+    try:
+        ble.start_advertising(advert)
+    except Exception as exc:
+        say("ERR cannot advertise: %s" % exc)
+
+
+def drop_hosts():
+    """Disconnect whatever is connected, so another machine can pair.
+
+    A BLE peripheral stops advertising while it holds a connection, so one
+    host that connects - and reconnects the moment it is dropped - makes the
+    bridge invisible to every other machine. This is the way out of that.
+    """
+    count = 0
+    for connection in list(ble.connections):
+        try:
+            connection.disconnect()
+            count += 1
+        except Exception:
+            pass
+    return count
+
+
 while True:
     # --- connection state, reported as it changes ---
     if ble.connected != linked:
         linked = ble.connected
         say("LINK up" if linked else "LINK down")
-        if not linked:
-            try:
-                ble.start_advertising(advert)
-            except Exception:
-                pass
+
+    # Advertise whenever nothing is connected, rather than only just after a
+    # disconnect: a start_advertising() that failed once would otherwise leave
+    # the bridge silent and unreachable for good.
+    if not linked:
+        advertise()
 
     # --- lock-key state the paired host sends back ---
     if linked and leds_out is not None:
@@ -127,9 +157,13 @@ while True:
                 mode = hid.protocol_mode
             except Exception as exc:
                 mode = "err:%s" % exc
-            say("DIAG mode=%s linked=%s conns=%d boot_in=%s kbd=%s" % (
-                mode, linked, len(ble.connections),
+            say("DIAG mode=%s linked=%s conns=%d adv=%s boot_in=%s kbd=%s" % (
+                mode, linked, len(ble.connections), ble.advertising,
                 hid.boot_keyboard_in is not None, keyboard is not None))
+        elif head == "X":
+            dropped = drop_hosts()
+            advertise()
+            say("DROPPED %d" % dropped)
         elif head == "R":
             body = line[1:].strip()
             try:

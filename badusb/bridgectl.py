@@ -9,6 +9,7 @@ responding, Bluetooth link up, HID protocol mode.
     ./bridgectl.py status          # one line per check, for the menu
     ./bridgectl.py ping            # exit 0 only if a host is connected
     ./bridgectl.py restart         # make the board run code.py again
+    ./bridgectl.py drop            # disconnect the current host, advertise again
     ./bridgectl.py watch           # follow LINK / LED lines until Ctrl-C
 
 One trap is worth knowing about. CircuitPython stops code.py and drops to the
@@ -137,6 +138,9 @@ def cmd_status(args):
         if kind == "ready":
             print("OK    Firmware    : responding")
             print("OK    Bluetooth   : a host is paired and connected")
+            print("      - only one at a time: the bridge stops advertising while")
+            print("        connected, so no other machine can find it until this")
+            print("        one goes away. 'Drop the connected host' frees it.")
         elif kind == "link" and value is False:
             print("OK    Firmware    : responding")
             ok = False
@@ -149,6 +153,10 @@ def cmd_status(args):
     diag = ask(args.port, "D")
     if diag:
         print("      %s" % diag[0])
+        if diag[0].startswith("DIAG") and "adv=False" in diag[0] \
+                and "linked=False" in diag[0]:
+            print("      - adv=False with nothing connected means the board is not")
+            print("        advertising at all; try BadBLE > Restart the bridge")
         if diag[0].startswith("DIAG") and "mode=0" in diag[0]:
             print("      - mode=0 is HID Boot Protocol: the host ignores the report")
             print("        characteristic, so keystrokes would vanish. The bridge")
@@ -168,6 +176,27 @@ def cmd_ping(args):
     kind, value = blehid.parse_status(reply[0])
     print(reply[0])
     return 0 if kind == "ready" else 1
+
+
+def cmd_drop(args):
+    """Disconnect whatever host holds the bridge, so another can pair.
+
+    A BLE peripheral stops advertising while it is connected, so one machine
+    that connects - and reconnects the instant it is dropped - makes the bridge
+    invisible to every other machine. Dropping it reopens the door, though a
+    host that auto-reconnects will race for the slot again; turn Bluetooth off
+    on that machine, or forget the "ZeroFlip" pairing there, to settle it.
+    """
+    try:
+        reply = ask(args.port, "X")
+    except blehid.BLEError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    if not reply:
+        print("no reply from the bridge on %s" % args.port, file=sys.stderr)
+        return 1
+    print(reply[0])
+    return 0
 
 
 def cmd_restart(args):
@@ -262,7 +291,8 @@ def main(argv=None):
                    help="the board's REPL console serial, used only by restart "
                         "(default: %s)" % CONSOLE_PORT)
     for name, fn in (("status", cmd_status), ("ping", cmd_ping),
-                     ("restart", cmd_restart), ("watch", cmd_watch)):
+                     ("restart", cmd_restart), ("drop", cmd_drop),
+                     ("watch", cmd_watch)):
         sp = sub.add_parser(name)
         sp.set_defaults(func=fn)
     args = p.parse_args(argv)

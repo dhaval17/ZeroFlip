@@ -234,6 +234,27 @@ badble_restart() {
   zf_pause
 }
 
+badble_drop() {
+  local d="$ZF_ROOT/$BADBLE_DIR_NAME" port
+  port="$(badble_port)"
+  echo
+  zf_info "A BLE keyboard serves one host at a time, and stops advertising while"
+  zf_info "it is connected - so whichever machine holds the bridge keeps every"
+  zf_info "other one from finding it."
+  echo
+  zf_confirm "Disconnect the host currently using the bridge?" || return
+  echo
+  if ( cd "$d" && python3 bridgectl.py --port "$port" drop ); then
+    zf_ok "Dropped; the bridge is advertising again."
+    zf_warn "A host that auto-reconnects will race for the slot. Turn Bluetooth"
+    zf_warn "off on it, or forget the \"ZeroFlip\" pairing there, before pairing"
+    zf_warn "the machine you actually want."
+  else
+    zf_err "The bridge did not answer."
+  fi
+  zf_pause
+}
+
 # --- pairing ---------------------------------------------------------------
 
 badble_pair_help() {
@@ -252,6 +273,11 @@ badble_pair_help() {
   echo
   zf_warn "Pair from the TARGET, not from the Pi: the Pi talks to the board over"
   zf_warn "USB, and the board is the thing that speaks Bluetooth."
+  echo
+  zf_warn "One host at a time. The bridge stops advertising while it is connected,"
+  zf_warn "so a phone or laptop that is already paired will keep the machine you"
+  zf_warn "want from ever seeing it. Use 'Drop the connected host', and turn"
+  zf_warn "Bluetooth off on the other one so it cannot grab the slot back."
   echo
   zf_info "This will follow the link live, so you can watch the pairing land."
   zf_pause
@@ -378,16 +404,17 @@ badble_menu() {
    3)  Bridge status                          (board, firmware, pairing)
    4)  Restart the bridge                     (if it stopped answering)
    5)  Pair a target                          (how-to, then watch the link)
+   6)  Drop the connected host                (frees the bridge for another)
 MENU
-    printf "   %s6)%s  Target OS                               %s[%s]%s\n" \
+    printf "   %s7)%s  Target OS                               %s[%s]%s\n" \
       "$ZF_C_RESET" "$ZF_C_RESET" "$ZF_C_BOLD" \
       "$(badusb_get_target 2>/dev/null || echo "?")" "$ZF_C_RESET"
     cat <<'MENU'
-   7)  Dry-run a payload                      (safe - just prints keystrokes)
-   8)  Play a payload over Bluetooth          (LIVE keystrokes)
-   9)  Live type over Bluetooth               (your keys go straight there)
-  10)  View send log                          (what was played, and when)
-  11)  Run module self-tests
+   8)  Dry-run a payload                      (safe - just prints keystrokes)
+   9)  Play a payload over Bluetooth          (LIVE keystrokes)
+  10)  Live type over Bluetooth               (your keys go straight there)
+  11)  View send log                          (what was played, and when)
+  12)  Run module self-tests
    b)  Back
 
 MENU
@@ -398,13 +425,14 @@ MENU
       3) echo; badble_status; zf_pause ;;
       4) badble_restart ;;
       5) badble_pair_help ;;
-      6) if declare -F badusb_choose_target >/dev/null; then badusb_choose_target
+      6) badble_drop ;;
+      7) if declare -F badusb_choose_target >/dev/null; then badusb_choose_target
          else zf_err "The BadUSB engine is not loaded."; zf_pause; fi ;;
-      7) badble_pick dry ;;
-      8) badble_pick live ;;
-      9) badble_livetype ;;
-      10) echo; ( cd "$d" && python3 zeroflip_badusb.py --show-log 20 ); zf_pause ;;
-      11) echo; ( cd "$d" && python3 -m unittest discover -s tests ) || zf_err "Tests failed."; zf_pause ;;
+      8) badble_pick dry ;;
+      9) badble_pick live ;;
+      10) badble_livetype ;;
+      11) echo; ( cd "$d" && python3 zeroflip_badusb.py --show-log 20 ); zf_pause ;;
+      12) echo; ( cd "$d" && python3 -m unittest discover -s tests ) || zf_err "Tests failed."; zf_pause ;;
       b | B | q | Q) return 0 ;;
       *) ;;
     esac
