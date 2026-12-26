@@ -16,6 +16,14 @@ import bridgectl  # noqa: E402
 CODE = os.path.join(BADUSB, "bridge", "code.py")
 
 
+class ForbiddenRead(BaseException):
+    """Raised if the firmware reads connection_interval, which can hang it.
+
+    Not an Exception, so the firmware's own except clauses cannot swallow it
+    and hide the regression.
+    """
+
+
 class Stop(BaseException):
     """Ends the firmware's endless loop; not an Exception, so it gets out."""
 
@@ -73,9 +81,9 @@ class Connection:
 
     @property
     def connection_interval(self):
-        if self._refuse:
-            raise RuntimeError("not supported")
-        return self._interval
+        # Reading this on real hardware waits on the host with no timeout, and
+        # hung the bridge outright until the read was taken out.
+        raise ForbiddenRead("the firmware must never read connection_interval")
 
     @connection_interval.setter
     def connection_interval(self, value):
@@ -172,18 +180,20 @@ class FirmwareTests(unittest.TestCase):
 
     def test_a_slow_link_is_asked_to_speed_up(self):
         # A slow link makes the host repeat keys, so this is not cosmetic.
-        conn = Connection(interval=100.0, granted=11.25)
+        conn = Connection()
         said, _, _ = run("D\n", radio=make_radio(conn))
         self.assertEqual(conn.asked, [11.25])
-        self.assertIn("INTERVAL was=100.0 now=11.25", said)
-        self.assertIn("int=11.25", said[-1])
+        self.assertIn("INTERVAL asked=11.25", said)
 
-    def test_the_host_decides_and_the_bridge_reports_what_it_got(self):
-        # Asking is not getting: the granted interval is what gets reported.
-        conn = Connection(interval=100.0, granted=48.75)
-        said, _, _ = run("D\n", radio=make_radio(conn))
-        self.assertIn("INTERVAL was=100.0 now=48.75", said)
-        self.assertIn("int=48.75", said[-1])
+    def test_the_granted_interval_is_never_read_back(self):
+        # Reading it waits on the host with no timeout and hung the bridge.
+        # Connection.connection_interval raises past every except clause, so a
+        # working run here is the proof that nothing reads it.
+        conn = Connection()
+        said, report, _ = run("R 0000040000000000\nD\nP\nT\nH\n",
+                              radio=make_radio(conn))
+        self.assertEqual(report[0], self.KEY_A)
+        self.assertFalse([x for x in said if "int=" in x], said)
 
     def test_a_refused_interval_leaves_the_bridge_working(self):
         # An older host may not support the request at all; keystrokes must
@@ -193,7 +203,6 @@ class FirmwareTests(unittest.TestCase):
         self.assertEqual(report, [self.KEY_A])
         self.assertTrue([x for x in said if x.startswith("INTERVAL refused")], said)
         self.assertFalse([x for x in said if x.startswith("ERR")], said)
-        self.assertIn("int=?", said[-1])
 
     def test_diag_ends_with_the_advertised_name(self):
         # bridgectl reads it from here, and a name may contain spaces, so it

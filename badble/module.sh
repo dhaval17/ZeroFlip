@@ -99,6 +99,9 @@ badble_enable_host_mode() {
   zf_pause
 }
 
+# The board's USB vendor id, Adafruit's.
+BADBLE_USB_VENDOR="239a"
+
 # --- the board -------------------------------------------------------------
 
 # Mount point of the board's CIRCUITPY volume, empty if it is not mounted.
@@ -326,6 +329,47 @@ badble_identity() {
   zf_pause
 }
 
+# Re-enumerate the board over USB: the remote equivalent of unplugging it.
+#
+# "Restart the bridge" only interrupts code.py over the console serial, which
+# is no help when the USB serial itself has stopped answering - and it cannot
+# re-run boot.py, so the data serial stays however it was. This can.
+badble_usb_reset() {
+  local dev d i
+  echo
+  for d in /sys/bus/usb/devices/*/; do
+    [[ -f $d/idVendor ]] || continue
+    [[ $(cat "$d/idVendor" 2>/dev/null) == "$BADBLE_USB_VENDOR" ]] && dev="$d"
+  done
+  if [[ -z $dev ]]; then
+    zf_err "The board is not on the USB bus, so there is nothing to reset."
+    zf_info "Check the OTG adapter, and that the port is in host mode."
+    zf_pause; return
+  fi
+
+  zf_info "Re-enumerating ${dev%/}"
+  zf_warn "This drops any Bluetooth connection and runs boot.py again."
+  zf_confirm "Reset the board?" || return
+  if ! printf 0 > "$dev/authorized" 2>/dev/null; then
+    zf_err "Could not write ${dev}authorized - run the menu as root."
+    zf_pause; return
+  fi
+  sleep 3
+  printf 1 > "$dev/authorized"
+
+  zf_info "Waiting for it to come back..."
+  for i in $(seq 1 25); do
+    sleep 1
+    [[ -e /dev/ttyACM1 ]] && break
+  done
+  if [[ -e /dev/ttyACM1 ]]; then
+    zf_ok "The board is back. Check it with 'Bridge status'."
+  else
+    zf_err "It did not come back. Unplug it and plug it in again."
+  fi
+  zf_pause
+}
+
 # --- pairing ---------------------------------------------------------------
 
 badble_pair_help() {
@@ -489,6 +533,7 @@ MENU
   12)  Run module self-tests
   13)  Forget all pairings                    (when a target won't pair)
   14)  Advertised identity                    (what the bridge claims to be)
+  15)  Reset the board over USB               (when restarting is not enough)
    b)  Back
 
 MENU
@@ -509,6 +554,7 @@ MENU
       12) echo; ( cd "$d" && python3 -m unittest discover -s tests ) || zf_err "Tests failed."; zf_pause ;;
       13) badble_forget ;;
       14) badble_identity ;;
+      15) badble_usb_reset ;;
       b | B | q | Q) return 0 ;;
       *) ;;
     esac

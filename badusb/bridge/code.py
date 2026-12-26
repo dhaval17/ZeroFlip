@@ -106,30 +106,29 @@ def unhex(text):
     return bytes(out)
 
 
-def interval():
-    """The live connection interval in ms, or "-" when nothing is connected."""
-    for connection in ble.connections:
-        try:
-            return connection.connection_interval
-        except Exception as exc:
-            return "?%s" % exc
-    return "-"
-
-
 def ask_for_a_fast_link():
-    """Ask the host to talk to us often. It decides; we only report back.
+    """Ask the host to talk to us often. It decides, and we never ask what it
+    decided.
+
+    Reading connection_interval back would wedge the bridge. The getter waits
+    for the host's answer with no timeout and nothing but a Ctrl-C to break
+    it, and the flag it waits on is also raised when the *host* starts an
+    update - so a connection that drops mid-negotiation leaves it raised for
+    good. Reading it then hangs the loop: no keystrokes, no advertising, no
+    reply to a ping, and the board looking perfectly healthy. That is exactly
+    what happened once this request was added.
+
+    What the host granted shows up instead in `bridgectl.py check`, as the
+    time a report takes: single-digit milliseconds on a fast link, tens on a
+    slow one.
 
     Nothing here raises past the caller: a refused or unsupported request
     leaves a working, if sluggish, link, which beats dropping the bridge.
     """
     for connection in ble.connections:
         try:
-            before = connection.connection_interval
             connection.connection_interval = FAST_INTERVAL_MS
-            # The getter waits for the host's answer, so this is what it gave
-            # us, not what we asked for.
-            say("INTERVAL was=%s now=%s" % (before,
-                                            connection.connection_interval))
+            say("INTERVAL asked=%s" % FAST_INTERVAL_MS)
         except Exception as exc:
             say("INTERVAL refused %s" % exc)
 
@@ -204,6 +203,12 @@ linked = False
 paired = False
 leds = None
 buf = ""
+# Counted so a dropped keystroke can be pinned down. The USB serial has a
+# fixed receive buffer, and a loop that stalls long enough lets it overflow:
+# the bytes are gone before anything here sees them, which looks exactly like
+# a character the host ignored. If "R" lines sent and reports counts disagree,
+# the loss is on this side of the radio.
+reports = 0
 
 #: Earliest time advertising may be (re)started, so the main loop cannot
 #: hammer the radio. Restarting advertising resets its state, and doing that
@@ -364,11 +369,10 @@ while True:
                 except Exception as exc:
                     bonds.append("?%s" % exc)
             say("DIAG mode=%s id=%s linked=%s conns=%d adv=%s paired=%s "
-                "out=%s kbd=%s int=%s name=%s" % (
+                "out=%s kbd=%s name=%s" % (
                     mode, identity, linked, len(ble.connections), on_air,
                     ",".join(bonds) if bonds else "-",
-                    leds_out is not None, keyboard is not None,
-                    interval(), NAME))
+                    leds_out is not None, keyboard is not None, NAME))
         elif head == "H":
             # "Connected" does not say to what: any bonded phone or laptop in
             # range can take the slot. The host's own name settles it.

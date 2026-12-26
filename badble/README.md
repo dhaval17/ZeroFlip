@@ -201,10 +201,23 @@ remove it on the target and pair again.
 ## Link speed, and why it garbles text
 
 A keyboard needs the host to talk to it often. The bridge asks for an 11.25 ms
-connection interval as soon as a link comes up, and reports what the host
-actually granted as `int=…` on the `Bridge status` line — asking is not
-getting. Windows granted 30 ms here; a host may refuse the request entirely,
-which the bridge reports and carries on from.
+connection interval as soon as a link comes up, and says `INTERVAL asked=…`.
+The host decides, and may refuse outright, which is reported as
+`INTERVAL refused …` and left alone — a slow link still types.
+
+**The bridge deliberately does not read back what the host granted.** The
+CircuitPython getter waits on the host with no timeout and nothing but a
+Ctrl-C to break it, and the flag it waits on is raised when the *host* starts
+an update too, so a connection dropping mid-negotiation leaves it raised for
+good. Reading it then hangs the whole loop: no keystrokes, no advertising, no
+reply to a ping, and a board that looks perfectly healthy in `lsusb`. That is
+not hypothetical — adding the read did exactly this, and it took a Ctrl-C on
+the console serial to get the board back.
+
+What the host granted shows up instead in `python3 bridgectl.py check`, as the
+time a report takes: single-digit milliseconds on a fast link, tens on a slow
+one. A Windows laptop measured 58–96 ms before the request and 1.4–2.4 ms
+after, which is a granted interval of about 30 ms.
 
 A slow interval is not merely sluggish, it corrupts what gets typed:
 
@@ -212,11 +225,23 @@ A slow interval is not merely sluggish, it corrupts what gets typed:
   that waits long enough for the release decides the key is held and starts
   repeating it, so `Hello` arrives as `Heeeeello`.
 - The radio's send queue saturates, so each report blocks for a whole interval.
-  Measured on a Windows laptop before the request was added: 58–96 ms per
-  report, against 1.4–1.9 ms after, and a 92-character payload took 21 seconds
-  instead of about 6.
+  A 92-character payload took 21 seconds before the request was added, and 4.1
+  seconds after.
 
-If text comes out repeated or with characters missing, check `int=…` first.
+If text comes out repeated, check the report time in `check` first.
+
+## When restarting is not enough
+
+`Restart the bridge` interrupts `code.py` over the console serial. That fixes
+the REPL trap, but not a board whose USB serial has itself stopped answering:
+opening the data serial then blocks, nothing replies to a ping, and `lsusb`
+still lists the board as present and healthy.
+
+`BadBLE > Reset the board over USB` re-enumerates it through
+`/sys/bus/usb/devices/*/authorized`, which is the remote equivalent of
+unplugging it. Unlike a soft reboot it also re-runs `boot.py`, so the data
+serial is rebuilt from scratch. It was needed twice during development, both
+times after hammering the bridge with far more traffic than a payload makes.
 
 ## Troubleshooting
 
@@ -230,7 +255,8 @@ If text comes out repeated or with characters missing, check `int=…` first.
 | Target lists only "Unknown device" | Redeploy the firmware: older copies sent the name in a second packet that is easily missed. Nameless entries can also be neighbours' devices, so pick only "ZeroFlip" |
 | Connected, but nothing types | `Bridge status` names the host and says whether it is subscribed; see *Connected is not listening* |
 | Text goes to the wrong device | Another paired device holds the bridge; `Bridge status` names it |
-| Letters repeat (`Heeeeello`) | Slow connection interval; check `int=…` in `Bridge status` — see *Link speed* |
-| Characters missing from the middle | Same cause as repeats; if it survives a fast `int=…`, it is something else and not yet explained |
+| Letters repeat (`Heeeeello`) | Slow connection interval; check the report time in `check` — see *Link speed* |
+| Bridge stops answering, and `Restart the bridge` does not help | `Reset the board over USB` — see below |
+| Odd characters missing | Not explained. A fast link cured the repeats but still dropped 2 of 92 characters, with no error on either side |
 | Letters come out inverted | Caps Lock at the target; the player reads the LED report and corrects it |
 | Wrong symbols | Target OS or keymap mismatch — the host's layout must be US |
