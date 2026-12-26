@@ -268,6 +268,64 @@ badble_forget() {
   zf_pause
 }
 
+# The identities the firmware knows, read out of it so the two cannot disagree.
+badble_identities() {
+  sed -n '/^IDENTITIES = {/,/^}/p' "$ZF_ROOT/$BADBLE_DIR_NAME/bridge/code.py" |
+    sed -n 's/^    "\([^"]*\)": {.*/\1/p'
+}
+
+# Choose what the bridge claims to be. The firmware reads this file at startup;
+# the board's own filesystem is read-only to it while the Pi has the drive, so
+# the choice has to be written from this side.
+badble_identity() {
+  local mp cur choice i=0 keys=()
+  echo
+  mp="$(badble_circuitpy)"
+  if [[ -z $mp ]]; then
+    zf_err "No CIRCUITPY volume is mounted."
+    zf_info "Plug the board in, then try again."
+    zf_pause; return
+  fi
+
+  cur=zeroflip
+  [[ -r "$mp/identity.txt" ]] && cur="$(tr -d '[:space:]' < "$mp/identity.txt")"
+  while IFS= read -r key; do keys+=("$key"); done < <(badble_identities)
+  if ((${#keys[@]} == 0)); then
+    zf_err "No identities found in the firmware. Deploy it first."
+    zf_pause; return
+  fi
+
+  zf_info "Currently advertising as: $cur"
+  echo
+  for ((i = 0; i < ${#keys[@]}; i++)); do
+    printf '   %d)  %s%s\n' "$((i + 1))" "${keys[i]}" \
+      "$([[ ${keys[i]} == "$cur" ]] && echo '   (current)')"
+  done
+  echo
+  choice="$(zf_ask "Identity [1-${#keys[@]}, b to go back]:")" || return
+  [[ $choice =~ ^[0-9]+$ ]] && ((choice >= 1 && choice <= ${#keys[@]})) || {
+    zf_err "Not a listed choice."; zf_pause; return
+  }
+  choice="${keys[choice - 1]}"
+
+  if [[ $choice != zeroflip ]]; then
+    zf_warn "These identifiers belong to the product being imitated. Only point"
+    zf_warn "this at a device you are allowed to test."
+  fi
+  zf_warn "A target paired with the old identity may have to remove \"ZeroFlip\""
+  zf_warn "and pair again, since the name and product it cached no longer match."
+  zf_confirm "Advertise as \"$choice\"?" || return
+
+  if printf '%s\n' "$choice" > "$mp/identity.txt" && sync; then
+    zf_ok "Set to $choice."
+    zf_info "The board reloads on its own when the drive changes; 'Bridge status'"
+    zf_info "shows the live identity as id=... on the diagnostics line."
+  else
+    zf_err "Could not write $mp/identity.txt."
+  fi
+  zf_pause
+}
+
 # --- pairing ---------------------------------------------------------------
 
 badble_pair_help() {
@@ -430,6 +488,7 @@ MENU
   11)  View send log                          (what was played, and when)
   12)  Run module self-tests
   13)  Forget all pairings                    (when a target won't pair)
+  14)  Advertised identity                    (what the bridge claims to be)
    b)  Back
 
 MENU
@@ -449,6 +508,7 @@ MENU
       11) echo; ( cd "$d" && python3 zeroflip_badusb.py --show-log 20 ); zf_pause ;;
       12) echo; ( cd "$d" && python3 -m unittest discover -s tests ) || zf_err "Tests failed."; zf_pause ;;
       13) badble_forget ;;
+      14) badble_identity ;;
       b | B | q | Q) return 0 ;;
       *) ;;
     esac

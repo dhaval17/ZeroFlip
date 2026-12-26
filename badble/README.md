@@ -158,6 +158,43 @@ run by `Bridge status`) types nothing and answers two questions:
 
 If it is not subscribed, remove "ZeroFlip" on that machine and pair it again.
 
+## What the bridge claims to be
+
+A host that recognises a product may treat it differently, so the advertised
+identity is switchable from `BadBLE > Advertised identity`:
+
+| Identity | Advertises as | PnP ID reported |
+| --- | --- | --- |
+| `zeroflip` (default) | ZeroFlip | none |
+| `magic-keyboard` | Magic Keyboard | Apple, product `0x0267` |
+
+The choice is a one-line file, `identity.txt`, on the board's CIRCUITPY drive —
+the Pi writes it, because the board's filesystem is read-only to CircuitPython
+while a host has the drive mounted. The firmware reads it at startup, falls back
+to `zeroflip` if it says anything it does not know, and reports the live one as
+`id=…` on the `Bridge status` diagnostics line.
+
+The identity covers three things a host can see: the advertised name, the
+appearance (already a keyboard), and the Device Information Service, whose PnP
+ID names a vendor and product. `magic-keyboard` uses Apple's Bluetooth SIG
+company id `0x004c` with product `0x0267`, which is what a real Magic Keyboard
+reports. **These are Apple's identifiers, used here to see how a host reacts to
+them; point it only at a device you are allowed to test.**
+
+It is not a perfect disguise, and it is not meant to be:
+
+- A real Magic Keyboard speaks Bluetooth **Classic** HID, while this board is
+  BLE only. A host that cares can tell the two apart.
+- CircuitPython publishes its own services (`adaf0001…`, `febb`) alongside the
+  keyboard, which no Apple keyboard does. Removing those needs a custom build;
+  CircuitPython 8.1.0 has no switch for it.
+- Only the name and the Device Information fields change. Nothing imitates a
+  Magic Keyboard's HID report descriptor or its Apple-specific behaviour.
+
+Changing identity does not change the board's Bluetooth address, so an already
+paired target may keep the bond and simply show the new name. If it does not,
+remove it on the target and pair again.
+
 ## Troubleshooting
 
 | Symptom | Likely cause |

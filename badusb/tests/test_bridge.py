@@ -1,6 +1,8 @@
 """Run the real bridge firmware (bridge/code.py) against fake hardware."""
 import ast
+import io
 import os
+import re
 import sys
 import types
 import unittest
@@ -55,9 +57,22 @@ class ReportOut:
     usage_page, usage, report = 1, 6, b"\x00"
 
 
-def run(commands, mode=1, radio=None, erased=None):
+def make_radio():
+    """A fake BLERadio with one paired host connected."""
+    name = types.SimpleNamespace(uuid=0x2A00, value=b"LAPTOP")
+    link = types.SimpleNamespace(discover_remote_services=lambda uuids: [
+        types.SimpleNamespace(characteristics=[name])])
+    conn = types.SimpleNamespace(paired=True, disconnect=lambda: None,
+                                 _bleio_connection=link)
+    return types.SimpleNamespace(connected=True, connections=[conn],
+                                 advertising=False,
+                                 start_advertising=lambda a: None)
+
+
+def run(commands, mode=1, radio=None, erased=None, identity=None):
     """Feed commands to the firmware; return (lines said, report, boot)."""
     port, report_in, boot = Port(commands), ReportIn(), []
+    info = {}
     erased = [] if erased is None else erased
 
     class HIDService:
@@ -66,14 +81,7 @@ def run(commands, mode=1, radio=None, erased=None):
         # Like adafruit_ble: assigning sends, reading gives plain bytes.
         boot_keyboard_in = property(lambda s: b"", lambda s, v: boot.append(v))
 
-    name = types.SimpleNamespace(uuid=0x2A00, value=b"LAPTOP")
-    link = types.SimpleNamespace(discover_remote_services=lambda uuids: [
-        types.SimpleNamespace(characteristics=[name])])
-    conn = types.SimpleNamespace(paired=True, disconnect=lambda: None,
-                                 _bleio_connection=link)
-    radio = radio or types.SimpleNamespace(connected=True, connections=[conn],
-                                  advertising=False,
-                                  start_advertising=lambda a: None)
+    radio = radio or make_radio()
     std = "adafruit_ble.services.standard"
     fakes = {
         "_bleio": {"UUID": int, "adapter": types.SimpleNamespace(
@@ -84,7 +92,7 @@ def run(commands, mode=1, radio=None, erased=None):
         "adafruit_ble.advertising.standard": {
             "ProvideServicesAdvertisement": lambda s: types.SimpleNamespace()},
         "adafruit_ble.services": {}, std: {},
-        std + ".device_info": {"DeviceInfoService": lambda **k: None},
+        std + ".device_info": {"DeviceInfoService": lambda **k: info.update(k)},
         std + ".hid": {"HIDService": HIDService, "ReportIn": ReportIn,
                        "ReportOut": ReportOut},
     }
@@ -92,11 +100,23 @@ def run(commands, mode=1, radio=None, erased=None):
     for key, attrs in fakes.items():
         modules[key] = types.ModuleType(key)
         modules[key].__dict__.update(attrs)
+    real_open = open
+    def fake_open(path, *a, **k):
+        # Stands in for the identity file on CIRCUITPY, which is absent here.
+        if path == "/identity.txt":
+            if identity is None:
+                raise OSError("no such file")
+            return io.StringIO(identity)
+        return real_open(path, *a, **k)
+
     with open(CODE) as f, mock.patch.dict(sys.modules, modules):
-        try:
-            exec(compile(f.read(), CODE, "exec"), {"__name__": "__main__"})
-        except Stop:
-            pass
+        source = f.read()
+        with mock.patch("builtins.open", fake_open):
+            try:
+                exec(compile(source, CODE, "exec"), {"__name__": "__main__"})
+            except Stop:
+                pass
+    radio.info = info
     return port.out.decode().splitlines(), report_in.sent, boot
 
 
@@ -122,6 +142,53 @@ class FirmwareTests(unittest.TestCase):
         said, _, _ = run("H\nD\n")
         self.assertTrue([x for x in said if x.startswith("HOST name=LAPTOP")], said)
         self.assertIn("out=True", said[-1])
+
+    def test_diag_ends_with_the_advertised_name(self):
+        # bridgectl reads it from here, and a name may contain spaces, so it
+        # has to come last on the line.
+        said, _, _ = run("D\n", identity="magic-keyboard")
+        self.assertTrue(said[-1].endswith(" name=Magic Keyboard"), said[-1])
+        self.assertEqual(bridgectl.advertised_name(said[-1]), "Magic Keyboard")
+
+    def test_a_diag_line_without_a_name_does_not_invent_one(self):
+        self.assertEqual(bridgectl.advertised_name("DIAG mode=1 kbd=True"),
+                         "the bridge")
+
+    def test_identity_defaults_to_zeroflip(self):
+        radio = make_radio()
+        said, _, _ = run("D\n", radio=radio)
+        self.assertEqual(radio.name, "ZeroFlip")
+        self.assertIn("id=zeroflip", said[-1])
+        self.assertEqual(radio.info["manufacturer"], "ZeroFlip")
+        self.assertNotIn("pnp_id", radio.info)
+
+    def test_identity_can_claim_to_be_a_magic_keyboard(self):
+        radio = make_radio()
+        said, _, _ = run("D\n", radio=radio, identity="magic-keyboard\n")
+        self.assertEqual(radio.name, "Magic Keyboard")
+        self.assertIn("id=magic-keyboard", said[-1])
+        # Apple's Bluetooth SIG company id, and the Magic Keyboard's product id.
+        self.assertEqual(radio.info["pnp_id"], (1, 0x004C, 0x0267, 0x0100))
+        self.assertEqual(radio.info["manufacturer"], "Apple Inc.")
+
+    def test_an_unusable_identity_falls_back_rather_than_going_nameless(self):
+        # A nameless bridge cannot be picked out of a scan, so this must never
+        # leave NAME unset, whatever the file says.
+        for bad in ("", "nonsense\n", "  \n"):
+            radio = make_radio()
+            said, _, _ = run("D\n", radio=radio, identity=bad)
+            self.assertEqual(radio.name, "ZeroFlip", bad)
+            self.assertIn("id=zeroflip", said[-1])
+
+    def test_the_advertised_name_fits_one_packet(self):
+        # Over 18 characters it falls back to the scan response, which is the
+        # bug that listed the board as "Unknown device".
+        with open(CODE) as handle:
+            source = handle.read()
+        names = re.findall(r'"name": "([^"]*)"', source)
+        self.assertTrue(names)
+        for name in names:
+            self.assertLessEqual(len(name), 18, name)
 
     def test_forget_erases_only_when_asked(self):
         erased = []

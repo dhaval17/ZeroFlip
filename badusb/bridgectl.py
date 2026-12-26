@@ -108,6 +108,13 @@ def board_present():
     return BOARD_USB_ID in out or "nice!nano" in out
 
 
+def advertised_name(diag):
+    """The name from a DIAG line, which ends with it because a name has spaces."""
+    _, sep, name = diag.partition("name=")
+    name = name.strip()
+    return name if sep and name else "the bridge"
+
+
 def cmd_status(args):
     ok = True
 
@@ -133,6 +140,12 @@ def cmd_status(args):
     except blehid.BLEError as exc:
         print("WARN  Firmware    : %s" % exc)
         return 1
+    # Read the diagnostics first: the advertised name lives there, and telling
+    # the user to look for the wrong one sends them hunting for a device that
+    # is not being advertised under that name at all.
+    diag = ask(args.port, "D", want="DIAG")
+    name = advertised_name(diag[0]) if diag else "the bridge"
+
     if not reply:
         ok = False
         print("WARN  Firmware    : no reply to a ping on %s" % args.port)
@@ -150,13 +163,13 @@ def cmd_status(args):
         elif kind == "link" and value is False:
             print("OK    Firmware    : responding")
             ok = False
-            print("WARN  Bluetooth   : advertising as \"ZeroFlip\", nothing connected")
-            print("      - pair from the target: Settings > Bluetooth > ZeroFlip")
+            print("WARN  Bluetooth   : advertising as \"%s\", nothing connected"
+                  % name)
+            print("      - pair from the target: Settings > Bluetooth > %s" % name)
         else:
             ok = False
             print("WARN  Firmware    : unexpected reply %r" % reply[0])
 
-    diag = ask(args.port, "D", want="DIAG")
     if diag:
         print("      %s" % diag[0])
         if diag[0].startswith("DIAG") and "adv=False" in diag[0] \

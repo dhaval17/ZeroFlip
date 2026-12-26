@@ -31,9 +31,36 @@ from adafruit_ble.advertising.standard import ProvideServicesAdvertisement
 from adafruit_ble.services.standard.device_info import DeviceInfoService
 from adafruit_ble.services.standard.hid import HIDService, ReportIn, ReportOut
 
-NAME = "ZeroFlip"
 APPEARANCE_KEYBOARD = 961
 REPORT_LEN = 8
+
+# What the target is told it is talking to. A host that recognises a product
+# may treat it differently - Windows and macOS both carry quirks for keyboards
+# they know - so which keyboard this claims to be is switchable.
+#
+# "pnp_id" is the Device Information Service's PnP ID characteristic:
+# (vendor id source, vendor id, product id, product version). Source 1 means
+# the vendor id is a Bluetooth SIG company id, and Apple's is 0x004c; 0x0267
+# is the Magic Keyboard's product id as it reports over Bluetooth. Those are
+# Apple's identifiers, borrowed here to see how a host reacts to them.
+#
+# A name has to fit the advertising packet beside the flags, appearance and
+# service UUID, which leaves 18 characters. Longer, and it falls back to the
+# scan response, where scanners miss it and the board lists as unknown.
+IDENTITIES = {
+    "zeroflip": {
+        "name": "ZeroFlip",
+        "manufacturer": "ZeroFlip",
+        "model_number": "nRF52840 bridge",
+    },
+    "magic-keyboard": {
+        "name": "Magic Keyboard",
+        "manufacturer": "Apple Inc.",
+        "model_number": "A1644",
+        "pnp_id": (1, 0x004C, 0x0267, 0x0100),
+    },
+}
+IDENTITY_FILE = "/identity.txt"
 
 port = usb_cdc.data
 if port is None:
@@ -79,8 +106,32 @@ def say(line):
         pass
 
 
+def load_identity():
+    """Return (key, fields) for the chosen identity, ZeroFlip's own by default.
+
+    The file is written by the Pi onto CIRCUITPY, since the board's own
+    filesystem is read-only to CircuitPython while a host has the drive. An
+    unknown or unreadable name falls back rather than leaving the bridge
+    nameless and unpairable.
+    """
+    key = "zeroflip"
+    try:
+        with open(IDENTITY_FILE) as handle:
+            chosen = handle.read().strip()
+        if chosen in IDENTITIES:
+            key = chosen
+    except OSError:
+        pass
+    return key, IDENTITIES[key]
+
+
+identity, fields = load_identity()
+NAME = fields["name"]
+
 hid = HIDService()
-DeviceInfoService(manufacturer="ZeroFlip", model_number="nRF52840 bridge")
+# Everything but the name describes the product to the host once connected.
+# The defaults would otherwise name the chip and the CircuitPython build.
+DeviceInfoService(**{k: v for k, v in fields.items() if k != "name"})
 
 # The default descriptor carries a keyboard, a mouse and consumer controls.
 # Keyboard usage is 0x06 on the Generic Desktop page (0x01); the "in" report
@@ -272,11 +323,11 @@ while True:
                     bonds.append("1" if connection.paired else "0")
                 except Exception as exc:
                     bonds.append("?%s" % exc)
-            say("DIAG mode=%s linked=%s conns=%d adv=%s paired=%s "
-                "out=%s kbd=%s" % (
-                    mode, linked, len(ble.connections), on_air,
+            say("DIAG mode=%s id=%s linked=%s conns=%d adv=%s paired=%s "
+                "out=%s kbd=%s name=%s" % (
+                    mode, identity, linked, len(ble.connections), on_air,
                     ",".join(bonds) if bonds else "-",
-                    leds_out is not None, keyboard is not None))
+                    leds_out is not None, keyboard is not None, NAME))
         elif head == "H":
             # "Connected" does not say to what: any bonded phone or laptop in
             # range can take the slot. The host's own name settles it.
