@@ -4,7 +4,7 @@ A pocket multi-tool for radio, RFID, NFC, infrared and hardware hacking, built o
 **Raspberry Pi Zero 2 W**. ZeroFlip aims to cover the features of the Flipper Zero with
 off-the-shelf add-on modules, and to use more of what a full Linux board can do.
 
-> Status: early. The CLI launcher, the BadUSB module and the Infrared module
+> Status: early. The CLI launcher, the BadUSB, BadBLE and Infrared modules
 > work; other modules are planned.
 
 ## Running it
@@ -23,7 +23,8 @@ under `sudo` automatically. It shows the ZeroFlip interface and a menu of
 modules; type a module's number to open it, or `q` to quit.
 
 Modules register themselves from `*/module.sh`, so each new feature folder adds
-itself to the menu. The first module is [BadUSB](badusb/).
+itself to the menu. The first module is [BadUSB](badusb/); [BadBLE](badble/)
+does the same job over Bluetooth, through a bridge board.
 
 ## Feature map
 
@@ -36,6 +37,7 @@ itself to the menu. The first module is [BadUSB](badusb/).
 | iButton (1-Wire) | 1-Wire contact pads on a GPIO pin | `w1-gpio` overlay |
 | GPIO, UART, SPI, I2C tools | Pi 40-pin header | libgpiod, spidev, i2c-dev |
 | BadUSB (keystroke injection) | Micro-USB data port in gadget mode | `dwc2` + `libcomposite` HID gadget |
+| BadBLE (keystroke injection over Bluetooth) | nRF52840 board (nice!nano) on the USB port in host mode | CircuitPython bridge + `adafruit_ble` HID |
 | U2F / FIDO security key | Micro-USB data port in gadget mode | HID gadget with a FIDO stack |
 | Bluetooth LE | Onboard radio | BlueZ |
 | Wi-Fi (an add-on board on the Flipper) | Onboard 2.4 GHz radio | iw, wpa_supplicant |
@@ -58,7 +60,7 @@ Researched plans and parts for the next modules are in [TODO.md](TODO.md).
 
 1. Base: OS image, display and buttons, menu framework, settings.
 2. Infrared: learn, save and replay remotes.
-3. GPIO tools and the USB gadget (BadUSB).
+3. GPIO tools and the USB gadget (BadUSB), plus BadBLE over a bridge board.
 4. NFC with PN532.
 5. 125 kHz RFID.
 6. Sub-GHz with CC1101.

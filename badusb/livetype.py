@@ -25,7 +25,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import sendlog  # noqa: E402
 from duckyscript import compile_script  # noqa: E402
-from hid import HIDKeyboard, decode_leds  # noqa: E402
+import transport  # noqa: E402
+from hid import decode_leds  # noqa: E402
 from prompt import ask_choice, BACK, Cancelled  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -156,7 +157,8 @@ def opening_events(target, keymap):
     return compile_script(source, keymap, target)
 
 
-def run(device, keymap, target=None, log_path=sendlog.DEFAULT_PATH, use_log=True):
+def run(device, keymap, target=None, log_path=sendlog.DEFAULT_PATH, use_log=True,
+        kind=transport.USB, bridge=None):
     """Relay this terminal's keystrokes to the host until Ctrl-] is pressed.
 
     If a target is given, first offer to open its launcher or a terminal so an
@@ -167,8 +169,10 @@ def run(device, keymap, target=None, log_path=sendlog.DEFAULT_PATH, use_log=True
 
     if not sys.stdin.isatty():
         raise SystemExit("live typing needs a terminal; run it from the menu or a shell")
-    if not os.path.exists(device):
-        raise SystemExit("%s not found; set up the gadget first" % device)
+    try:
+        keyboard = transport.open_keyboard(kind, device=device, bridge=bridge)
+    except transport.TransportError as exc:
+        raise SystemExit(str(exc))
 
     try:
         opener = opening_events(target, keymap)
@@ -188,7 +192,7 @@ def run(device, keymap, target=None, log_path=sendlog.DEFAULT_PATH, use_log=True
         # Raw so keys arrive one at a time, unechoed, and Ctrl-C is a byte we
         # can forward rather than a signal that would kill us.
         tty.setraw(fd)
-        with HIDKeyboard(device) as kbd:
+        with keyboard as kbd:
             leds = kbd.read_leds(timeout=0.3)
             if leds is not None and decode_leds(leds)["caps_lock"]:
                 kbd.tap(0, [keymap.NAMED["CAPSLOCK"]])
@@ -219,7 +223,7 @@ def run(device, keymap, target=None, log_path=sendlog.DEFAULT_PATH, use_log=True
             entry = sendlog.make_entry(
                 payload="(live typing)", text="", status=status,
                 layout=getattr(keymap, "__name__", "").split(".")[-1],
-                events=sent, device=device,
+                events=sent, device=transport.describe(kind, device, bridge),
                 user=os.environ.get("SUDO_USER") or os.environ.get("USER", ""),
             )
             sendlog.append(entry, log_path)
@@ -229,6 +233,12 @@ def run(device, keymap, target=None, log_path=sendlog.DEFAULT_PATH, use_log=True
 def main(argv=None):
     p = argparse.ArgumentParser(
         description="Relay what you type to the host as keystrokes.")
+    p.add_argument("--transport", choices=transport.CHOICES,
+                   default=transport.USB,
+                   help="usb types over the Pi's own USB keyboard gadget; ble "
+                        "sends to a Bluetooth bridge board (default: usb)")
+    p.add_argument("--bridge", default=None, metavar="PORT",
+                   help="serial port of the Bluetooth bridge, with --transport ble")
     p.add_argument("-d", "--device", default="/dev/hidg0",
                    help="HID gadget device (default: /dev/hidg0)")
     p.add_argument("-l", "--layout", default="us",
@@ -240,7 +250,8 @@ def main(argv=None):
     p.add_argument("--no-log", action="store_true", help="do not record the session")
     args = p.parse_args(argv)
     target = load_target(args.target) if args.target else None
-    return run(args.device, load_keymap(args.layout), target, args.log, not args.no_log)
+    return run(args.device, load_keymap(args.layout), target, args.log,
+               not args.no_log, kind=args.transport, bridge=args.bridge)
 
 
 if __name__ == "__main__":

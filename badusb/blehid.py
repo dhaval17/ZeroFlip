@@ -1,0 +1,194 @@
+"""Send HID keyboard reports over Bluetooth, through a bridge board.
+
+The USB gadget in `hid.py` types into whatever the Pi is cabled to. This does
+the same job without the cable: an nRF52840 board on the end of a serial link
+advertises itself as a Bluetooth keyboard, and relays the reports we hand it to
+whichever machine it is paired with.
+
+Nothing above the transport changes. `duckyscript.py` already compiles a
+payload into `("tap", modifier, [usage, ...])` events that say nothing about
+*how* they travel, and `hid.build_report()` already turns those into the 8-byte
+boot-keyboard report the USB gadget writes. The same bytes go over the wire
+here, so every payload, keymap, target profile and preset works unchanged.
+
+`BLEKeyboard` deliberately mirrors `hid.HIDKeyboard` — same constructor shape,
+same context manager, same `tap()` and `read_leds()` — so the player picks a
+transport and is otherwise none the wiser.
+
+Wire protocol, host -> bridge, one line each:
+
+    R <16 hex chars>    send this 8-byte HID report
+    P                   ping; the bridge answers READY or LINK down
+
+and bridge -> host:
+
+    READY               bridge is up and a host is paired and connected
+    LINK up|down        the Bluetooth link came up or went away
+    LED <2 hex>         the paired host changed the keyboard LEDs
+    ERR <text>          something went wrong with the last line
+
+The framing is text so a session can be watched with a terminal, and so the
+encoding is testable without a board attached.
+"""
+import time
+
+from hid import REPORT_LEN, build_report
+from transport import TransportError
+
+#: The bridge speaks at this rate over USB CDC.
+BAUDRATE = 115200
+
+#: Serial port the bridge presents. CircuitPython exposes a second CDC
+#: interface for data when boot.py enables it; the first stays the REPL.
+DEFAULT_PORT = "/dev/ttyACM1"
+
+
+class BLEError(TransportError):
+    """The bridge is missing, silent, or not paired with anything."""
+
+
+# --- wire format (pure, so it tests without a board) -----------------------
+
+def encode_report(report):
+    """Frame an 8-byte HID report as a line for the bridge."""
+    if len(report) != REPORT_LEN:
+        raise ValueError("a HID report is %d bytes, got %d"
+                         % (REPORT_LEN, len(report)))
+    return "R " + report.hex().upper() + "\n"
+
+
+def parse_status(line):
+    """Decode one bridge -> host line into (kind, value).
+
+    kind is "ready", "link", "led", "err" or None for anything unrecognised,
+    which is ignored rather than treated as an error: the bridge also prints
+    CircuitPython tracebacks and boot banners down the same pipe.
+    """
+    line = (line or "").strip()
+    if not line:
+        return None, None
+    head, _, rest = line.partition(" ")
+    head = head.upper()
+    if head == "READY":
+        return "ready", None
+    if head == "LINK":
+        return "link", rest.strip().lower() == "up"
+    if head == "LED":
+        try:
+            return "led", int(rest.strip(), 16) & 0xFF
+        except ValueError:
+            return None, None
+    if head == "ERR":
+        return "err", rest.strip()
+    return None, None
+
+
+# --- the transport ---------------------------------------------------------
+
+class BLEKeyboard:
+    """A Bluetooth keyboard, driven through a serial bridge board.
+
+    Mirrors `hid.HIDKeyboard`. `press_delay` plays the same role: how long a
+    key is held, and how long to wait after releasing it.
+    """
+
+    def __init__(self, port=DEFAULT_PORT, baudrate=BAUDRATE, press_delay=0.005,
+                 connect_timeout=10.0):
+        self.port = port
+        self.baudrate = baudrate
+        self.press_delay = press_delay
+        self.connect_timeout = connect_timeout
+        self._serial = None
+        self._leds = None
+        self.linked = False
+
+    # -- lifecycle --
+    def __enter__(self):
+        try:
+            import serial  # pyserial; also used by the planned RFID reader
+        except ImportError:
+            raise BLEError(
+                "pyserial is needed to talk to the Bluetooth bridge "
+                "(sudo apt install python3-serial)")
+        try:
+            self._serial = serial.Serial(self.port, self.baudrate, timeout=0.2)
+        except Exception as exc:
+            raise BLEError("cannot open the bridge at %s: %s" % (self.port, exc))
+        self._wait_for_link()
+        return self
+
+    def __exit__(self, *exc):
+        if self._serial is not None:
+            try:
+                self._serial.write(encode_report(build_report()).encode())
+                self._serial.flush()
+            except Exception:
+                pass
+            self._serial.close()
+            self._serial = None
+
+    def _wait_for_link(self):
+        """Block until the bridge says a host is paired and connected."""
+        self._serial.write(b"P\n")
+        self._serial.flush()
+        deadline = time.monotonic() + self.connect_timeout
+        while time.monotonic() < deadline:
+            kind, value = parse_status(
+                self._serial.readline().decode("utf-8", "replace"))
+            if kind == "ready" or (kind == "link" and value):
+                self.linked = True
+                return
+            if kind == "link" and value is False:
+                # Keep waiting: the user may still be pairing from the target.
+                continue
+            if kind == "err":
+                raise BLEError("bridge reported: %s" % value)
+        raise BLEError(
+            "the bridge did not report a Bluetooth connection within %gs. "
+            "Pair the target with the ZeroFlip keyboard first, and check the "
+            "bridge is running." % self.connect_timeout)
+
+    # -- the same surface as hid.HIDKeyboard --
+    def tap(self, modifier=0, keys=()):
+        """Press the modifier + keys, then release everything."""
+        self._send(build_report(modifier, keys))
+        time.sleep(self.press_delay)
+        self._send(build_report())
+        time.sleep(self.press_delay)
+
+    def read_leds(self, timeout=0.0):
+        """Newest keyboard LED byte the paired host has sent, or None.
+
+        Over Bluetooth the host reports lock state through the HID output
+        report exactly as it does over USB; the bridge forwards it as a LED
+        line. None means it has not told us, so Caps Lock state is unknown —
+        the same answer `hid.HIDKeyboard` gives in that case.
+        """
+        deadline = time.monotonic() + max(0.0, timeout)
+        while True:
+            self._drain()
+            if self._leds is not None or time.monotonic() >= deadline:
+                break
+            time.sleep(0.01)
+        leds, self._leds = self._leds, None
+        return leds
+
+    # -- plumbing --
+    def _send(self, report):
+        if self._serial is None:
+            raise BLEError("the bridge is not open")
+        self._serial.write(encode_report(report).encode())
+        self._serial.flush()
+        self._drain()
+
+    def _drain(self):
+        """Read whatever the bridge has said, without blocking on it."""
+        if self._serial is None:
+            return
+        while self._serial.in_waiting:
+            kind, value = parse_status(
+                self._serial.readline().decode("utf-8", "replace"))
+            if kind == "led":
+                self._leds = value
+            elif kind == "link":
+                self.linked = value

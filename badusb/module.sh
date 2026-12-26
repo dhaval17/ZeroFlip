@@ -16,8 +16,20 @@ badusb_bootcfg() {
 # Marker line ZeroFlip writes into the boot config so it can find its own overlay.
 ZF_OVERLAY_MARKER="# ZeroFlip BadUSB gadget (USB device mode)"
 
-# True if ZeroFlip has already added its gadget overlay to the boot config.
-badusb_overlay_added() { grep -qsF "$ZF_OVERLAY_MARKER" "$(badusb_bootcfg)"; }
+# True if the boot config actually puts the USB port in peripheral mode.
+#
+# This reads the overlay line rather than ZeroFlip's marker comment, because
+# the two part company the moment the port is switched to host mode to drive
+# the Bluetooth bridge board: the comment stays behind while dr_mode changes,
+# and a status built on the comment would cheerfully report that gadget mode
+# was on while the port was busy hosting. An overlay under a section filter
+# that does not match this board (the stock [cm5] block, say) is not active
+# and must not count, but those carry a different dr_mode, so matching on
+# "peripheral" keeps them out.
+badusb_overlay_added() {
+  grep -qsE '^[[:space:]]*dtoverlay=dwc2([[:space:],].*)?dr_mode=peripheral' \
+    "$(badusb_bootcfg)"
+}
 
 # True if a USB device controller exists (i.e. the port is in gadget mode now).
 badusb_udc_present() { [[ -n "$(ls /sys/class/udc 2>/dev/null)" ]]; }

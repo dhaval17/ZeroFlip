@@ -36,7 +36,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import presets  # noqa: E402
 import sendlog  # noqa: E402
 from duckyscript import compile_script, DuckyError  # noqa: E402
-from hid import HIDKeyboard, decode_leds  # noqa: E402
+import transport  # noqa: E402
+from hid import decode_leds  # noqa: E402
 from meta import read_metadata  # noqa: E402
 
 
@@ -140,6 +141,14 @@ def main(argv=None):
         description="Play a DuckyScript payload over a USB HID keyboard gadget."
     )
     p.add_argument("payload", nargs="?", help="path to the DuckyScript payload file")
+    p.add_argument("--transport", choices=transport.CHOICES,
+                   default=transport.USB,
+                   help="how the keystrokes reach the target: usb types over the "
+                        "Pi's own USB keyboard gadget; ble sends them to a "
+                        "Bluetooth keyboard bridge board (default: usb)")
+    p.add_argument("--bridge", default=None, metavar="PORT",
+                   help="serial port of the Bluetooth bridge board, with "
+                        "--transport ble (default: /dev/ttyACM1)")
     p.add_argument("-d", "--device", default="/dev/hidg0",
                    help="HID gadget device (default: /dev/hidg0)")
     p.add_argument("-l", "--layout", default="us",
@@ -254,15 +263,19 @@ def main(argv=None):
         describe(events, keymap)
         return 0
 
-    if not os.path.exists(args.device):
-        raise SystemExit(
-            "HID device %s not found. Run badusb/setup_gadget.sh first, and plug "
-            "the Pi's USB data port into the target." % args.device
-        )
+    try:
+        keyboard = transport.open_keyboard(
+            args.transport, device=args.device, bridge=args.bridge,
+            wait=args.wait)
+    except transport.TransportError as exc:
+        raise SystemExit(str(exc))
 
-    # Make sure a host has actually enumerated us, so we do not type into a
-    # cable that is not connected.
-    if args.wait > 0:
+    # Make sure something is actually listening before typing, so a payload
+    # never goes into a cable that is not plugged in or a radio with nothing
+    # paired. Over USB that means a host has enumerated the gadget; over
+    # Bluetooth the bridge reports the link itself, as it connects, so the
+    # check lives in BLEKeyboard.__enter__ rather than here.
+    if args.transport == transport.USB and args.wait > 0:
         ok, detail = wait_for_host(args.wait)
         if not ok:
             raise SystemExit(
@@ -272,7 +285,7 @@ def main(argv=None):
             )
 
     time.sleep(args.start_delay)
-    with HIDKeyboard(args.device) as kbd:
+    with keyboard as kbd:
         restore_caps = False
         if args.caps_lock == "auto":
             leds = kbd.read_leds(timeout=0.5)
@@ -309,7 +322,8 @@ def main(argv=None):
                 entry = sendlog.make_entry(
                     payload=args.payload, text=text, status=status,
                     target=args.target, layout=args.layout, events=len(events),
-                    device=args.device,
+                    device=transport.describe(args.transport, args.device,
+                                              args.bridge),
                     user=os.environ.get("SUDO_USER") or os.environ.get("USER", ""),
                 )
                 if not sendlog.append(entry, args.log):
@@ -319,4 +333,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except transport.TransportError as exc:
+        raise SystemExit(str(exc))
