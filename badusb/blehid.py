@@ -42,6 +42,9 @@ BAUDRATE = 115200
 #: interface for data when boot.py enables it; the first stays the REPL.
 DEFAULT_PORT = "/dev/ttyACM1"
 
+#: How often to re-ask the bridge whether a host is connected, while waiting.
+PING_INTERVAL = 1.0
+
 
 class BLEError(TransportError):
     """The bridge is missing, silent, or not paired with anything."""
@@ -128,25 +131,45 @@ class BLEKeyboard:
             self._serial = None
 
     def _wait_for_link(self):
-        """Block until the bridge says a host is paired and connected."""
-        self._serial.write(b"P\n")
-        self._serial.flush()
+        """Block until the bridge says a host is paired and connected.
+
+        Asks repeatedly rather than once. A single ping is not enough: its
+        reply can be missed while the board is busy, and the bridge only
+        announces LINK up on the *transition*, so a host that was already
+        connected before we opened the port would never announce itself and
+        the wait would time out against a perfectly working link.
+        """
         deadline = time.monotonic() + self.connect_timeout
+        next_ping = 0.0
+        last_error = None
         while time.monotonic() < deadline:
+            now = time.monotonic()
+            if now >= next_ping:
+                try:
+                    self._serial.write(b"P\n")
+                    self._serial.flush()
+                except Exception as exc:
+                    raise BLEError("cannot talk to the bridge: %s" % exc)
+                next_ping = now + PING_INTERVAL
             kind, value = parse_status(
                 self._serial.readline().decode("utf-8", "replace"))
             if kind == "ready" or (kind == "link" and value):
                 self.linked = True
                 return
-            if kind == "link" and value is False:
-                # Keep waiting: the user may still be pairing from the target.
-                continue
             if kind == "err":
-                raise BLEError("bridge reported: %s" % value)
+                # Not fatal on its own: the bridge reports a failed advertise
+                # or a glitch in its loop down this same pipe, and neither
+                # means a host will not turn up. Keep the last one for the
+                # timeout message, where it is the useful clue.
+                last_error = value
+        detail = ""
+        if last_error:
+            detail = " The bridge last reported: %s." % last_error
         raise BLEError(
-            "the bridge did not report a Bluetooth connection within %gs. "
-            "Pair the target with the ZeroFlip keyboard first, and check the "
-            "bridge is running." % self.connect_timeout)
+            "the bridge did not report a Bluetooth connection within %gs.%s\n"
+            "Pair the target with the ZeroFlip keyboard first. If it is already "
+            "paired, the board may have stopped running its firmware - use "
+            "BadBLE > Restart the bridge." % (self.connect_timeout, detail))
 
     # -- the same surface as hid.HIDKeyboard --
     def tap(self, modifier=0, keys=()):

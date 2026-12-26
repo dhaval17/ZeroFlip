@@ -88,14 +88,27 @@ linked = False
 leds = None
 buf = ""
 
+#: Earliest time advertising may be (re)started, so the main loop cannot
+#: hammer the radio. Restarting advertising resets its state, and doing that
+#: thousands of times a second would stop any central completing a connection.
+next_advert = 0.0
+ADVERT_RETRY = 1.0
+
+
 def advertise():
-    """Advertise, unless already doing so. Safe to call in the main loop."""
-    if ble.advertising:
+    """Advertise if nothing is connected, at most once a second."""
+    global next_advert
+    now = time.monotonic()
+    if now < next_advert:
         return
     try:
+        if ble.advertising:
+            return
         ble.start_advertising(advert)
     except Exception as exc:
         say("ERR cannot advertise: %s" % exc)
+    finally:
+        next_advert = now + ADVERT_RETRY
 
 
 def drop_hosts():
@@ -116,6 +129,7 @@ def drop_hosts():
 
 
 while True:
+  try:
     # --- connection state, reported as it changes ---
     if ble.connected != linked:
         linked = ble.connected
@@ -196,3 +210,11 @@ while True:
             say("ERR unknown command: %s" % line)
 
     time.sleep(0.001)
+  except Exception as exc:
+    # Report it and carry on. A bridge that keeps advertising through a
+    # glitch is worth far more than one that exits cleanly.
+    try:
+        say("ERR loop: %s" % exc)
+    except Exception:
+        pass
+    time.sleep(0.1)
