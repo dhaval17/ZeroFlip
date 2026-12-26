@@ -45,6 +45,9 @@ DEFAULT_PORT = "/dev/ttyACM1"
 #: How often to re-ask the bridge whether a host is connected, while waiting.
 PING_INTERVAL = 1.0
 
+#: How long the bridge may take to confirm a key press before it is given up on.
+SYNC_TIMEOUT = 3.0
+
 
 class BLEError(TransportError):
     """The bridge is missing, silent, or not paired with anything."""
@@ -178,6 +181,7 @@ class BLEKeyboard:
         self._send(build_report(modifier, keys))
         time.sleep(self.press_delay)
         self._send(build_report())
+        self._sync()
         time.sleep(self.press_delay)
 
     def read_leds(self, timeout=0.0):
@@ -204,6 +208,9 @@ class BLEKeyboard:
         self._serial.write(encode_report(report).encode())
         self._serial.flush()
         self._drain()
+        self._raise_error()
+
+    def _raise_error(self):
         # A report the bridge could not deliver must not pass for a keystroke.
         # Without this the player typed a whole payload into a bridge that was
         # rejecting every single report, and still reported "completed": the
@@ -212,16 +219,39 @@ class BLEKeyboard:
             error, self._error = self._error, None
             raise BLEError("the bridge rejected a report: %s" % error)
 
+    def _sync(self):
+        """Wait until the bridge has dealt with everything sent so far.
+
+        It takes commands in order, so its answer to a ping means the reports
+        before it are done. Without this the port was closed on a queue the
+        radio had not caught up with, and the end of the payload was lost.
+        """
+        self._serial.write(b"P\n")
+        self._serial.flush()
+        deadline = time.monotonic() + SYNC_TIMEOUT
+        kind = None
+        while kind != "ready":
+            if time.monotonic() >= deadline:
+                raise BLEError("the bridge stopped answering part-way through")
+            kind = self._take(self._serial.readline())
+            if kind == "link" and not self.linked:
+                raise BLEError("the target disconnected part-way through")
+        self._raise_error()
+
+    def _take(self, raw):
+        """Act on one line from the bridge, and return its kind."""
+        kind, value = parse_status(raw.decode("utf-8", "replace"))
+        if kind == "led":
+            self._leds = value
+        elif kind == "link":
+            self.linked = value
+        elif kind == "err":
+            self._error = value
+        return kind
+
     def _drain(self):
         """Read whatever the bridge has said, without blocking on it."""
         if self._serial is None:
             return
         while self._serial.in_waiting:
-            kind, value = parse_status(
-                self._serial.readline().decode("utf-8", "replace"))
-            if kind == "led":
-                self._leds = value
-            elif kind == "link":
-                self.linked = value
-            elif kind == "err":
-                self._error = value
+            self._take(self._serial.readline())

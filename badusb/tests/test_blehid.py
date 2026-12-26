@@ -3,6 +3,7 @@ import inspect
 import os
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -96,6 +97,8 @@ class FakeSerial:
     report that the bridge rejects, and one it accepts.
     """
 
+    answers = True          # whether pings are answered, as the bridge does
+
     def __init__(self, replies=()):
         self.written = []
         self._pending = list(replies)
@@ -107,6 +110,8 @@ class FakeSerial:
 
     def write(self, data):
         self.written.append(data)
+        if data == b"P\n" and self.answers:
+            self._pending.append("READY")
         return len(data)
 
     def flush(self):
@@ -152,6 +157,24 @@ class SendTests(unittest.TestCase):
         with self.assertRaises(blehid.BLEError):
             kbd.tap(0, [0x04])
         kbd.tap(0, [0x05])          # must not raise again
+
+    def test_each_key_press_is_confirmed(self):
+        # Closing the port on an unfinished queue lost the end of a payload.
+        kbd = self._keyboard()
+        kbd.tap(0, [0x04])
+        self.assertEqual(kbd._serial.written[-1], b"P\n")
+        self.assertEqual(kbd._serial.in_waiting, 0)
+
+    def test_a_silent_bridge_or_lost_target_raises(self):
+        kbd = self._keyboard()
+        kbd._serial.answers = False
+        with mock.patch.object(blehid, "SYNC_TIMEOUT", 0.01):
+            with self.assertRaisesRegex(blehid.BLEError, "stopped answering"):
+                kbd.tap(0, [0x04])
+        kbd = self._keyboard(["LINK down"])
+        kbd._serial.answers = False
+        with self.assertRaises(blehid.BLEError):
+            kbd._sync()
 
     def test_led_and_link_lines_are_still_acted_on(self):
         kbd = self._keyboard(["LINK up", "LED 02"])
