@@ -181,7 +181,8 @@ def is_listening(probe):
         report, boot = int(fields["report_us"]), int(fields["boot_us"])
     except (KeyError, ValueError):
         return None
-    return report > 3 * max(boot, 1)
+    # Measured: 0.7x the control unsubscribed; 3.6x (Windows) to 36x (Linux) subscribed.
+    return report > 2 * max(boot, 1)
 
 
 def cmd_check(args):

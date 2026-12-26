@@ -175,7 +175,8 @@ class AdvertisingTests(unittest.TestCase):
 class VerdictTests(unittest.TestCase):
     def test_reads_the_probe(self):
         self.assertTrue(bridgectl.is_listening("PROBE report_us=7500 boot_us=90"))
-        self.assertFalse(bridgectl.is_listening("PROBE report_us=95 boot_us=90"))
+        self.assertTrue(bridgectl.is_listening("PROBE report_us=1026 boot_us=288"))
+        self.assertFalse(bridgectl.is_listening("PROBE report_us=163 boot_us=233"))
         self.assertIsNone(bridgectl.is_listening("PROBE not connected"))
 
 
