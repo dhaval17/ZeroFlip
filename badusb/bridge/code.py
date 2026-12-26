@@ -14,12 +14,15 @@
 #                      D            diagnostics
 #                      X            drop the connected host and advertise again
 #                      S            ask the host to bond (encrypt the link)
+#                      H            name the connected host (HOST ...)
+#                      T            is the host listening? (PROBE ...)
 #     bridge -> host   READY | LINK up|down | LED <2 hex> | ERR <text>
 #
 # Copy this, boot.py and lib/adafruit_ble/ to the board's CIRCUITPY volume.
 
 import time
 
+import _bleio
 import usb_cdc
 
 import adafruit_ble
@@ -147,6 +150,50 @@ def drop_hosts():
     return count
 
 
+def deliver(report):
+    """Send one report on the characteristic the host's protocol mode uses.
+
+    boot_keyboard_in is assigned to, not given a .value: adafruit_ble's
+    attribute hands back the characteristic's bytes, which have no .value.
+    """
+    if hid.protocol_mode == 0:
+        hid.boot_keyboard_in = report
+    else:
+        keyboard.send_report(report)
+
+
+PROBE_WRITES = 60
+
+
+def time_writes(write):
+    """Average microseconds per all-zero report ("no keys held")."""
+    idle = bytes(REPORT_LEN)
+    start = time.monotonic_ns()
+    for _ in range(PROBE_WRITES):
+        write(idle)
+    return (time.monotonic_ns() - start) // (PROBE_WRITES * 1000)
+
+
+def write_boot(report):
+    hid.boot_keyboard_in = report
+
+
+def read_remote(connection, service, characteristic):
+    """Read a text characteristic from the connected host, or "?"."""
+    wanted = _bleio.UUID(characteristic)
+    try:
+        found = connection._bleio_connection.discover_remote_services(
+            (_bleio.UUID(service),))
+        for svc in found:
+            for char in svc.characteristics:
+                if char.uuid == wanted:
+                    text = bytes(char.value).decode("utf-8")
+                    return text.replace("\n", " ").strip("\x00 ") or "?"
+    except Exception as exc:
+        return "?(%s)" % exc
+    return "?"
+
+
 while True:
   try:
     # --- connection state, reported as it changes ---
@@ -197,10 +244,31 @@ while True:
                 except Exception as exc:
                     bonds.append("?%s" % exc)
             say("DIAG mode=%s linked=%s conns=%d adv=%s paired=%s "
-                "boot_in=%s kbd=%s" % (
+                "out=%s kbd=%s" % (
                     mode, linked, len(ble.connections), ble.advertising,
                     ",".join(bonds) if bonds else "-",
-                    hid.boot_keyboard_in is not None, keyboard is not None))
+                    leds_out is not None, keyboard is not None))
+        elif head == "H":
+            # "Connected" does not say to what: any bonded phone or laptop in
+            # range can take the slot. The host's own name settles it.
+            if not ble.connections:
+                say("HOST none")
+            for connection in ble.connections:
+                say("HOST name=%s | maker=%s | model=%s" % (
+                    read_remote(connection, 0x1800, 0x2A00),
+                    read_remote(connection, 0x180A, 0x2A29),
+                    read_remote(connection, 0x180A, 0x2A24)))
+        elif head == "T":
+            # The stack drops a report without any error if the host has not
+            # subscribed, and offers no way to ask. But a subscribed write
+            # waits for the radio and a dropped one returns at once, so the
+            # time taken gives it away. The boot characteristic is the
+            # control: hosts in report mode do not subscribe to it.
+            if not linked:
+                say("PROBE not connected")
+            else:
+                say("PROBE report_us=%d boot_us=%d" % (
+                    time_writes(keyboard.send_report), time_writes(write_boot)))
         elif head == "S":
             # Ask the central to bond. Normally the host starts this when it
             # first reads an HID service, but a connection that came up
@@ -239,14 +307,7 @@ while True:
             # succeeds locally and goes nowhere, which is the quietest
             # possible failure.
             try:
-                mode = hid.protocol_mode
-            except Exception:
-                mode = 1
-            try:
-                if mode == 0 and hid.boot_keyboard_in is not None:
-                    hid.boot_keyboard_in.value = report
-                else:
-                    keyboard.send_report(report)
+                deliver(report)
             except Exception as exc:
                 say("ERR send failed: %s" % exc)
         else:

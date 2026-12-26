@@ -125,6 +125,20 @@ send nothing — the quietest possible failure. `code.py` reads the mode and rou
 accordingly, and `Bridge status` prints it, because "keystrokes vanish on one
 particular host" otherwise looks like magic.
 
+## Connected is not listening
+
+A host only receives keystrokes once it has subscribed to the keyboard report.
+If it has not, CircuitPython drops each report **without an error**, so the
+player finishes cleanly and nothing is typed. `python3 bridgectl.py check` (also
+run by `Bridge status`) types nothing and answers two questions:
+
+- **Which host is it?** Any bonded device in range can take the one slot, so the
+  bridge reads the connected host's own name.
+- **Is it subscribed?** It times all-zero reports: a subscribed write waits for
+  the radio, a dropped one returns at once.
+
+If it is not subscribed, remove "ZeroFlip" on that machine and pair it again.
+
 ## Troubleshooting
 
 | Symptom | Likely cause |
@@ -133,6 +147,6 @@ particular host" otherwise looks like magic.
 | `/dev/ttyACM1` missing | `boot.py` deployed but the board has not been reset since |
 | No reply to a ping | `code.py` stopped — see *The REPL trap*; use `Restart the bridge` |
 | Advertising, nothing connects | Pair from the target; remove a stale "ZeroFlip" pairing there first |
-| Connected, but nothing types | Check `DIAG mode=` in `Bridge status`; see *HID protocol mode* |
+| Connected, but nothing types | `Bridge status` names the host and says whether it is subscribed; see *Connected is not listening* |
 | Letters come out inverted | Caps Lock at the target; the player reads the LED report and corrects it |
 | Wrong symbols | Target OS or keymap mismatch — the host's layout must be US |

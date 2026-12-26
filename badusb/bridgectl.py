@@ -7,6 +7,7 @@ is what this answers - board enumerated, serial port present, firmware
 responding, Bluetooth link up, HID protocol mode.
 
     ./bridgectl.py status          # one line per check, for the menu
+    ./bridgectl.py check           # which host, and is it listening? types nothing
     ./bridgectl.py ping            # exit 0 only if a host is connected
     ./bridgectl.py restart         # make the board run code.py again
     ./bridgectl.py drop            # disconnect the current host, advertise again
@@ -60,8 +61,12 @@ def _open(port, settle=0.4):
     return s
 
 
-def ask(port, command, tries=3, wait=2.0):
-    """Send a one-letter command and return the lines the bridge sends back."""
+def ask(port, command, tries=3, wait=2.0, want=""):
+    """Send a one-letter command and return the lines the bridge sends back.
+
+    With `want`, lines not starting with it are skipped, so a LINK or LED line
+    that happens to arrive first is not mistaken for the answer.
+    """
     import serial
     try:
         s = _open(port)
@@ -78,7 +83,7 @@ def ask(port, command, tries=3, wait=2.0):
                 if not raw:
                     continue
                 line = raw.decode("utf-8", "replace").strip()
-                if line:
+                if line.startswith(want) and line:
                     lines.append(line)
                     break
             if lines:
@@ -150,7 +155,7 @@ def cmd_status(args):
             ok = False
             print("WARN  Firmware    : unexpected reply %r" % reply[0])
 
-    diag = ask(args.port, "D")
+    diag = ask(args.port, "D", want="DIAG")
     if diag:
         print("      %s" % diag[0])
         if diag[0].startswith("DIAG") and "adv=False" in diag[0] \
@@ -162,6 +167,39 @@ def cmd_status(args):
             print("        characteristic, so keystrokes would vanish. The bridge")
             print("        routes to the boot characteristic in that case.")
     return 0 if ok else 1
+
+
+def is_listening(probe):
+    """Read a PROBE line: True, False, or None if it does not say.
+
+    A report the host subscribed to waits for the radio; one it did not is
+    dropped at once, as fast as the boot-keyboard control write.
+    """
+    fields = dict(f.split("=", 1) for f in probe.split() if "=" in f)
+    try:
+        report, boot = int(fields["report_us"]), int(fields["boot_us"])
+    except (KeyError, ValueError):
+        return None
+    return report > 3 * max(boot, 1)
+
+
+def cmd_check(args):
+    """Name the connected host and say whether it is taking keystrokes."""
+    try:
+        host = ask(args.port, "H", tries=1, wait=15, want="HOST")
+        probe = ask(args.port, "T", tries=1, wait=15, want="PROBE")
+    except blehid.BLEError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    print(host[0] if host else "HOST no answer")
+    print(probe[0] if probe else "PROBE no answer")
+    listening = is_listening(probe[0]) if probe else None
+    if listening:
+        print("OK    the host is subscribed: keystrokes will be delivered")
+    elif listening is False:
+        print("WARN  the host is NOT subscribed: keystrokes are silently dropped")
+        print("      - remove \"ZeroFlip\" on that machine and pair it again")
+    return 0 if listening else 1
 
 
 def cmd_ping(args):
@@ -290,7 +328,8 @@ def main(argv=None):
     p.add_argument("--console", default=CONSOLE_PORT,
                    help="the board's REPL console serial, used only by restart "
                         "(default: %s)" % CONSOLE_PORT)
-    for name, fn in (("status", cmd_status), ("ping", cmd_ping),
+    for name, fn in (("status", cmd_status), ("check", cmd_check),
+                     ("ping", cmd_ping),
                      ("restart", cmd_restart), ("drop", cmd_drop),
                      ("watch", cmd_watch)):
         sp = sub.add_parser(name)

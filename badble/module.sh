@@ -144,7 +144,11 @@ badble_status() {
   badble_firmware_state "$mp"
 
   echo
-  ( cd "$d" && python3 bridgectl.py --port "$port" status ) | while IFS= read -r line; do
+  ( cd "$d" && python3 bridgectl.py --port "$port" status
+    # Connected is not the same as listening, nor as the right machine.
+    if python3 bridgectl.py --port "$port" ping >/dev/null 2>&1; then
+      python3 bridgectl.py --port "$port" check || true
+    fi ) | while IFS= read -r line; do
     case "$line" in
       OK*)   zf_ok   "${line#OK    }" ;;
       WARN*) zf_warn "${line#WARN  }" ;;
