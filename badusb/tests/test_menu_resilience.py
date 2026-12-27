@@ -9,6 +9,7 @@ These run the real module.sh in a real bash, with no hardware, and check the
 shell is still standing afterwards.
 """
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -40,6 +41,49 @@ def run_menu_snippet(snippet):
     script = PRELUDE + snippet + "\necho %s\n" % SENTINEL
     return subprocess.run(["bash", "-c", script], capture_output=True,
                           text=True, timeout=120)
+
+
+class FirstRunScriptTests(unittest.TestCase):
+    """badble/first_run.sh is what someone runs before anything works.
+
+    It leans on the module's helpers rather than carrying its own copy of
+    where things live, so a renamed helper would break it silently - it is
+    the one script nobody has a working setup to notice that on.
+    """
+
+    SCRIPT = os.path.join(ROOT, "badble", "first_run.sh")
+
+    def test_it_parses(self):
+        result = subprocess.run(["bash", "-n", self.SCRIPT],
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_it_is_executable(self):
+        self.assertTrue(os.access(self.SCRIPT, os.X_OK))
+
+    def test_it_refuses_to_run_without_root(self):
+        # It writes to the board and reads the boot config; half-doing that as
+        # the wrong user is worse than not starting.
+        result = subprocess.run(["bash", self.SCRIPT], capture_output=True,
+                                text=True, timeout=60)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Run as root", result.stderr)
+
+    def test_every_helper_it_calls_exists(self):
+        with open(self.SCRIPT) as handle:
+            script = handle.read()
+        with open(os.path.join(ROOT, "badble", "module.sh")) as handle:
+            module = handle.read()
+        with open(os.path.join(ROOT, "lib", "ui.sh")) as handle:
+            ui = handle.read()
+        defined = set(re.findall(r"^([a-z_]+)\(\)", module, re.M))
+        defined |= set(re.findall(r"^([a-z_]+)\(\)", ui, re.M))
+        defined |= {"zf_register"}          # stubbed in the script itself
+        defined |= set(re.findall(r"^([a-z_]+)\(\)", script, re.M))
+        called = set(re.findall(r"^\s*((?:badble|zf)_[a-z_]+)\b", script, re.M))
+        called |= set(re.findall(r"\$\((badble_[a-z_]+)", script))
+        missing = sorted(called - defined)
+        self.assertEqual(missing, [], "called but not defined: %s" % missing)
 
 
 class LauncherTests(unittest.TestCase):

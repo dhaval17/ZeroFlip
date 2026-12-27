@@ -73,6 +73,30 @@ You also need a USB OTG adapter to plug the board into the Pi's micro-USB port.
 4. **Unplug the board and plug it back in**, or tap reset *once*. `boot.py` only runs at power-on, so the second
    serial — the data one the Pi sends reports over — does not exist until it has.
 
+## First run
+
+The first time a nice!nano is plugged in, `badble/first_run.sh` walks the whole
+setup and checks each part before the next:
+
+```bash
+sudo badble/first_run.sh
+```
+
+It checks the Pi's USB port is in host mode, that the board is enumerating and
+not sitting in its bootloader, that `adafruit_ble` is on it, copies `code.py`
+and `boot.py` if they differ, waits for the data serial after a reset, and
+finishes by pinging the bridge. Safe to re-run: each step checks before it
+acts, and a board that is already set up passes straight through without
+writing anything.
+
+It stops at the first thing only you can do — flashing CircuitPython, pressing
+reset, rebooting after a boot-config change — and says what that is, rather
+than guessing. It downloads nothing: the `adafruit_ble` bundle has to match the
+CircuitPython on the board, and only you know which that is.
+
+The steps it automates are all in the menu too; the script exists because
+before any of this is set up, the menu is the harder way to find them.
+
 ## The REPL trap
 
 CircuitPython stops `code.py` and drops to its REPL the instant *any* byte
