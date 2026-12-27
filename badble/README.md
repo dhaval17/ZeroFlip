@@ -230,6 +230,16 @@ A slow interval is not merely sluggish, it corrupts what gets typed:
 
 If text comes out repeated, check the report time in `check` first.
 
+The request is not advisory in practice: with BlueZ told to prefer a 100 ms
+interval, the board's request still pulled the link down to single-digit
+milliseconds.
+
+**On a fast link the path is clean, end to end.** Measured against the Pi's own
+radio, which registers the board as a keyboard like any other host: five
+consecutive runs of `demo_hello`, each 185 notifications on air and all 92
+characters received, with no repeats and nothing missing. So reports are not
+lost between the player and a host's input layer when the link is fast.
+
 ## When restarting is not enough
 
 `Restart the bridge` interrupts `code.py` over the console serial. That fixes
@@ -257,6 +267,6 @@ times after hammering the bridge with far more traffic than a payload makes.
 | Text goes to the wrong device | Another paired device holds the bridge; `Bridge status` names it |
 | Letters repeat (`Heeeeello`) | Slow connection interval; check the report time in `check` — see *Link speed* |
 | Bridge stops answering, and `Restart the bridge` does not help | `Reset the board over USB` — see below |
-| Odd characters missing | Not explained. A fast link cured the repeats but still dropped 2 of 92 characters, with no error on either side |
+| Odd characters missing | Not explained, and not reproducible here. A Windows laptop dropped 2 of 92 characters on a fast link with no error at either end; the same payload over the same firmware lost nothing in five runs against a Linux host |
 | Letters come out inverted | Caps Lock at the target; the player reads the LED report and corrects it |
 | Wrong symbols | Target OS or keymap mismatch — the host's layout must be US |
