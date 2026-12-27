@@ -30,6 +30,7 @@ and bridge -> host:
 The framing is text so a session can be watched with a terminal, and so the
 encoding is testable without a board attached.
 """
+import re
 import time
 
 from hid import REPORT_LEN, build_report
@@ -58,9 +59,24 @@ SYNC_TIMEOUT = 3.0
 #: read for its key but not its modifier. Linux took the same traffic over the
 #: same firmware without losing a character, so this is the host, not the radio.
 #:
-#: A little over the 30 ms that Windows granted here. Hosts that negotiate a
-#: slower interval need more: raise it with --report-gap.
+#: Fallback only, for when the interval cannot be measured. The gap is
+#: normally worked out from `bridgectl.py interval`, because a fixed figure is
+#: not safe: the same Windows laptop measured 9-10 ms between connection
+#: events one hour and 28 ms the next, so any constant is comfortable at some
+#: times and too short at others.
 DEFAULT_REPORT_GAP = 0.035
+
+#: How much of the measured interval to leave between reports. Two, so a
+#: report still has an event to itself if the interval drifts up a little
+#: before the next measurement.
+GAP_SAFETY = 2.0
+
+#: Never go below this, however fast the link measures.
+MIN_REPORT_GAP = 0.015
+
+#: How long to wait for the bridge's PACE line. The burst is 60 reports, so on
+#: a slow link it is not quick.
+PACE_TIMEOUT = 25.0
 
 
 class BLEError(TransportError):
@@ -75,6 +91,20 @@ def encode_report(report):
         raise ValueError("a HID report is %d bytes, got %d"
                          % (REPORT_LEN, len(report)))
     return "R " + report.hex().upper() + "\n"
+
+
+def parse_pace(line):
+    """Pull the numbers out of a PACE line, or None if there was no link.
+
+    `wait_ms` is the connection interval: the time a report waits when the
+    radio's queue is full. `median_ms` is what a report costs when it is not,
+    which is far smaller and must not be mistaken for the interval.
+    """
+    found = dict(re.findall(r"(\w+)_us=(\d+)", line or ""))
+    if "wait" not in found:
+        return None
+    return {"wait_ms": int(found["wait"]) / 1000.0,
+            "median_ms": int(found.get("med", 0)) / 1000.0}
 
 
 def parse_status(line):
@@ -113,11 +143,12 @@ class BLEKeyboard:
     """
 
     def __init__(self, port=DEFAULT_PORT, baudrate=BAUDRATE, press_delay=0.005,
-                 connect_timeout=10.0, report_gap=DEFAULT_REPORT_GAP):
+                 connect_timeout=10.0, report_gap=None):
         self.port = port
         self.baudrate = baudrate
         self.press_delay = press_delay
         self.report_gap = report_gap
+        self.measured_interval_ms = None
         self._last_report = 0.0
         self.connect_timeout = connect_timeout
         self._serial = None
@@ -138,6 +169,8 @@ class BLEKeyboard:
         except Exception as exc:
             raise BLEError("cannot open the bridge at %s: %s" % (self.port, exc))
         self._wait_for_link()
+        if self.report_gap is None:
+            self.report_gap = self._gap_from_the_link()
         return self
 
     def __exit__(self, *exc):
@@ -229,6 +262,37 @@ class BLEKeyboard:
         return leds
 
     # -- plumbing --
+    def _gap_from_the_link(self):
+        """Work the report gap out from the live connection interval.
+
+        A fixed gap cannot be right: this laptop measured 9-10 ms between
+        connection events one hour and 28 ms the next, so a constant is
+        comfortable at some times and too short at others, and too short is
+        what loses characters. Asking the bridge costs one burst of all-zero
+        reports and types nothing.
+
+        Falls back to DEFAULT_REPORT_GAP rather than failing: a payload typed
+        with a guessed gap beats no payload at all.
+        """
+        self._serial.write(b"I\n")
+        self._serial.flush()
+        deadline = time.monotonic() + PACE_TIMEOUT
+        while time.monotonic() < deadline:
+            raw = self._serial.readline()
+            if not raw:
+                continue
+            line = raw.decode("utf-8", "replace").strip()
+            if not line.startswith("PACE"):
+                self._take(raw)             # LINK or LED lines still count
+                continue
+            measured = parse_pace(line)
+            if measured is None:            # "PACE not connected"
+                break
+            self.measured_interval_ms = measured["wait_ms"]
+            return max(measured["wait_ms"] / 1000.0 * GAP_SAFETY,
+                       MIN_REPORT_GAP)
+        return DEFAULT_REPORT_GAP
+
     def _pace(self):
         """Hold off until this report can have a connection event to itself.
 

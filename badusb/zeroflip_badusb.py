@@ -183,10 +183,11 @@ def main(argv=None):
                         "targets that drop fast keystrokes, such as VMs, remote "
                         "desktops and BIOS screens (default: 0)")
     p.add_argument("--report-gap", type=float, default=None, metavar="MS",
-                   help="Bluetooth only: hold this long between reports so the "
-                        "host gets each in its own connection event "
-                        "(default %d; raise it if characters go missing)"
-                        % round(blehid.DEFAULT_REPORT_GAP * 1000))
+                   help="Bluetooth only: hold this long between reports so "
+                        "the host gets each in its own connection event; the "
+                        "default measures the link and uses %gx the connection "
+                        "interval, and 0 turns pacing off"
+                        % blehid.GAP_SAFETY)
     p.add_argument("--wait", type=float, default=10.0, metavar="SECONDS",
                    help="how long to wait for the host to configure the keyboard "
                         "before giving up (default: 10; 0 to skip the check)")

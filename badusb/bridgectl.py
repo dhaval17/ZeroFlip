@@ -262,7 +262,7 @@ def cmd_interval(args):
         print("no answer from the bridge", file=sys.stderr)
         return 1
     print(reply[0])
-    fields = parse_pace(reply[0])
+    fields = blehid.parse_pace(reply[0])
     if fields is None:
         print("      - nothing connected, so there is no link to measure")
         return 1
@@ -272,15 +272,6 @@ def cmd_interval(args):
     print("        has been seen to drop reports that do; the player spaces them")
     print("        out from this measurement unless --report-gap says otherwise")
     return 0
-
-
-def parse_pace(line):
-    """Pull the numbers out of a PACE line, or None if there was no link."""
-    found = dict(re.findall(r"(\w+)_us=(\d+)", line))
-    if "wait" not in found:
-        return None
-    return {"wait_ms": int(found["wait"]) / 1000.0,
-            "median_ms": int(found.get("med", 0)) / 1000.0}
 
 
 def cmd_forget(args):

@@ -255,9 +255,17 @@ times after hammering the bridge with far more traffic than a payload makes.
 
 ## Spacing the reports out
 
-A fast link is not enough on its own. The player holds **35 ms between
-reports**, so each one gets a connection event to itself, because a host was
-seen to discard reports that arrived inside the same event.
+A fast link is not enough on its own. Each report needs a connection event to
+itself, because a host was seen to discard reports that arrived inside the same
+event. So the player measures the interval when it connects and holds **twice
+that** between reports, with a 15 ms floor.
+
+It is measured rather than fixed because **the interval drifts**. The same
+laptop, over one session: 9-10 ms when the link was fresh, 28 ms later, 58 ms
+after sitting idle. Any constant is generous at one end of that and too short
+at the other, and too short is what loses characters — which is why the losses
+came in clusters rather than at a steady rate, and why a fixed 35 ms gap gave
+19 clean runs one hour and 2 defects in 7 the next.
 
 The evidence, from five runs of `demo_hello` into a Windows laptop with the
 reports 5 ms apart on a link negotiated to 30 ms:
@@ -272,11 +280,25 @@ reports 5 ms apart on a link negotiated to 30 ms:
 - The same payload, firmware and player lost nothing in five runs against a
   Linux host, which processes every notification in an event.
 
-The cost is speed: 8.4 seconds for 92 characters against 4.2 unpaced. Tune it
-with `--report-gap MS`, and set it to `0` to turn pacing off. 35 ms clears the
-30 ms this laptop negotiated; a host on a slower interval needs more, and
-because the granted interval cannot be read back safely there is no way to
-pick the figure automatically.
+The cost is speed, and it varies with the link: measured over 12 automated
+runs, a payload took 14.3 s where the interval measured about 28 ms and 28.0 s
+where it measured nearer 58 ms. Unpaced, the same payload took 4.2 s and lost
+characters. `--report-gap MS` overrides the measurement, and `0` turns pacing
+off.
+
+Evidence that the pacing is doing the work, counting whole payloads rather than
+characters:
+
+| | runs | defective |
+| --- | --- | --- |
+| unpaced | 5 | 5 |
+| fixed 35 ms gap | 32 | 3 |
+| fixed 100 ms gap | 20 | 0 |
+| gap from the measured interval | 12 | 0 |
+
+The last two rows are too small to separate from each other — the fault is
+episodic, so a quiet spell proves little. What they do show is that the gap now
+tracks the thing that was measured to vary.
 
 ## Measuring the link, safely
 

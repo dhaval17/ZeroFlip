@@ -100,6 +100,7 @@ class FakeSerial:
     answers = True          # whether pings are answered, as the bridge does
 
     clock = None            # set by the pacing tests to timestamp writes
+    pace = None             # the PACE line to answer an "I" with, if any
 
     def __init__(self, replies=()):
         self.written = []
@@ -114,6 +115,8 @@ class FakeSerial:
     def write(self, data):
         self.written.append(data)
         self.times.append(self.clock.now if self.clock else 0.0)
+        if data == b"I\n" and self.pace:
+            self._pending.append(self.pace)
         if data == b"P\n" and self.answers:
             self._pending.append("READY")
         return len(data)
@@ -143,6 +146,57 @@ class Clock:
     def sleep(self, seconds):
         self.slept.append(seconds)
         self.now += max(0.0, seconds)
+
+
+class MeasuredGapTests(unittest.TestCase):
+    """The gap comes from the link, because a fixed one is wrong half the time.
+
+    The same laptop measured 9-10 ms between connection events one hour and
+    28 ms the next.
+    """
+
+    def _gap_for(self, pace, timeout=None):
+        kbd = blehid.BLEKeyboard()
+        kbd._serial = FakeSerial()
+        kbd._serial.pace = pace
+        kbd.linked = True
+        if timeout is None:
+            return kbd._gap_from_the_link(), kbd
+        with mock.patch.object(blehid, "PACE_TIMEOUT", timeout):
+            return kbd._gap_from_the_link(), kbd
+
+    def test_the_gap_is_a_multiple_of_the_measured_interval(self):
+        gap, kbd = self._gap_for(
+            "PACE med_us=335 max_us=29022 wait_us=27801 waits=5 of 60")
+        self.assertAlmostEqual(gap, 0.027801 * blehid.GAP_SAFETY)
+        self.assertAlmostEqual(kbd.measured_interval_ms, 27.801)
+
+    def test_a_quick_link_still_gets_the_floor(self):
+        gap, _ = self._gap_for(
+            "PACE med_us=10 max_us=900 wait_us=900 waits=3 of 60")
+        self.assertEqual(gap, blehid.MIN_REPORT_GAP)
+
+    def test_no_link_falls_back_rather_than_failing(self):
+        # Better a payload typed on a guessed gap than no payload at all.
+        gap, _ = self._gap_for("PACE not connected")
+        self.assertEqual(gap, blehid.DEFAULT_REPORT_GAP)
+
+    def test_a_silent_bridge_falls_back(self):
+        gap, _ = self._gap_for(None, timeout=0.05)
+        self.assertEqual(gap, blehid.DEFAULT_REPORT_GAP)
+
+    def test_other_lines_are_not_mistaken_for_the_answer(self):
+        kbd = blehid.BLEKeyboard()
+        kbd._serial = FakeSerial(["LED 02", "LINK up"])
+        kbd._serial.pace = "PACE med_us=300 max_us=9000 wait_us=9000 waits=4 of 60"
+        gap = kbd._gap_from_the_link()
+        self.assertAlmostEqual(gap, 0.009 * blehid.GAP_SAFETY)
+        self.assertEqual(kbd._leds, 0x02)      # the LED line was still acted on
+
+    def test_measuring_is_the_default_and_an_explicit_gap_wins(self):
+        self.assertIsNone(blehid.BLEKeyboard().report_gap)
+        self.assertEqual(blehid.BLEKeyboard(report_gap=0).report_gap, 0)
+        self.assertEqual(blehid.BLEKeyboard(report_gap=0.2).report_gap, 0.2)
 
 
 class PacingTests(unittest.TestCase):

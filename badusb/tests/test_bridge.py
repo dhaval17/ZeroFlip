@@ -11,6 +11,7 @@ from unittest import mock
 BADUSB = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, BADUSB)
 
+import blehid  # noqa: E402
 import bridgectl  # noqa: E402
 
 CODE = os.path.join(BADUSB, "bridge", "code.py")
@@ -159,13 +160,13 @@ class PaceParsingTests(unittest.TestCase):
     """The PACE line is what sets how fast it is safe to type."""
 
     def test_reads_the_wait_as_the_interval(self):
-        got = bridgectl.parse_pace(
+        got = blehid.parse_pace(
             "PACE med_us=305 max_us=9674 wait_us=9094 waits=4 of 60")
         self.assertAlmostEqual(got["wait_ms"], 9.094)
         self.assertAlmostEqual(got["median_ms"], 0.305)
 
     def test_no_link_means_nothing_to_measure(self):
-        self.assertIsNone(bridgectl.parse_pace("PACE not connected"))
+        self.assertIsNone(blehid.parse_pace("PACE not connected"))
 
 
 class FirmwareTests(unittest.TestCase):
@@ -229,7 +230,7 @@ class FirmwareTests(unittest.TestCase):
         # the line must still parse: it is what sets the typing speed.
         said, _, _ = run("I\n")
         self.assertNotIn("ERR", " ".join(said))
-        fields = bridgectl.parse_pace(said[-1])
+        fields = blehid.parse_pace(said[-1])
         self.assertIsNotNone(fields, said[-1])
         self.assertGreaterEqual(fields["wait_ms"], 0.0)
 
