@@ -69,3 +69,8 @@ badusb/identities/*.conf
 .vscode/
 .idea/
 .DS_Store
+
+# Bluetooth captures are of this device's own traffic and whatever was in the
+# air at the time, so they stay on the device like payloads and remotes do.
+bluetooth/captures/
+*.pcap

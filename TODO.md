@@ -25,18 +25,30 @@ Ready to start; nothing to install.
 
 ## Bluetooth scanner
 
+**Shipped** — see [`bluetooth/`](bluetooth/README.md). Built as planned: a pure
+AD-structure parser and a thin raw-HCI reader, passive by default, with
+beacon and company-id decoding, RSSI tracking, and `btmon -w` capture to pcap.
+No dependencies. Confirmed against the air on the Pi.
+
+Still to do, in rough order of value:
+
+- **Classic BR/EDR inquiry.** A different HCI command set (Inquiry, Extended
+  Inquiry Response) and a different set of devices — LE scanning will never
+  show a classic-only headset.
+- **GATT enumeration.** Connect to a device and list its services and
+  characteristics. Needs BlueZ over D-Bus rather than raw HCI, so it is a
+  second way of talking to the radio rather than more of the same.
+- **Saving scans.** Nothing is written down; a scan exists only on screen.
+  Worth a file format, but see the privacy note in the module README first.
+- **More company ids and service UUIDs.** The tables name what turns up in a
+  room; the full lists are thousands long and change constantly, so growing
+  them is a judgement about what is worth recognising, not a data import.
+
 - The built-in radio can scan **advertisements only**. The CYW43438 has no
-  Bluetooth monitor mode, so it cannot sniff established connections.
-- **Environment:** `hci0` present (UART, currently down); BlueZ 5.82;
-  `python3-dbus` and `gi` available; stdlib `socket.AF_BLUETOOTH` / `BTPROTO_HCI`
-  work — so raw HCI with no dependencies.
-- **Build:** pure AD-structure parser + thin HCI socket reader, passive scan by
-  default; then beacon/company-ID decoding, classic BR/EDR inquiry, RSSI tracking.
-  GATT enumeration would need BlueZ rather than raw HCI.
+  Bluetooth monitor mode, so it cannot sniff established connections. This is
+  the reason for the sniffer hardware below.
 - **Caveat:** Wi-Fi and Bluetooth share the chip and antenna, so scanning degrades
   any SSH session running over Wi-Fi.
-- Worth adding regardless: `btmon -w` HCI capture to pcap — no extra hardware, and
-  it gives decrypted, parsed traffic for connections the Pi is party to.
 - **External sniffer**, for real packet capture — run it from a laptop, not the Pi,
   whose only USB data port is in peripheral mode for BadUSB:
   - Official Nordic **nRF52840 Dongle**. Flashes nRF Sniffer over USB, no J-Link.

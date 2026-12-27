@@ -93,6 +93,24 @@ The board needs CircuitPython and the `adafruit_ble` library on it before any
 of this works; [`badble/README.md`](badble/README.md) covers setting it up, and
 the pin numbers in the photograph are not used — everything goes over USB.
 
+## Bluetooth
+
+| Part | Role |
+| --- | --- |
+| None | The Pi Zero 2 W's own radio does it |
+
+No added components, and nothing to install: the standard library opens the
+raw HCI socket the scanner reads from.
+
+**The catch is the antenna, not the parts.** Wi-Fi and Bluetooth share one chip
+and one aerial on this board, so a long scan slows anything running over Wi-Fi
+— an SSH session into the Pi included. Scans are timed rather than open-ended
+because of it.
+
+Real packet capture, as opposed to listening to advertisements, needs hardware
+this board cannot substitute for; [TODO.md](TODO.md) lists the sniffers worth
+buying and what each can do.
+
 ## Infrared
 
 Specified in full, not yet wired up. Nothing is soldered, so the IR overlays stay

@@ -37,8 +37,9 @@ Modules that ship and appear in the menu.
 | BadUSB (keystroke injection) | Micro-USB data port in gadget mode | `dwc2` + `libcomposite` HID gadget |
 | BadBLE (keystroke injection over Bluetooth) | nRF52840 board (nice!nano) on the USB port in host mode | CircuitPython bridge + `adafruit_ble` HID |
 | Infrared send and receive | IR receiver (TSOP38238) and IR LED with transistor driver | `gpio-ir` / `gpio-ir-tx` overlays, `ir-ctl` |
+| Bluetooth LE | Onboard radio | raw HCI socket, no dependencies |
 
-Two caveats worth knowing before counting on any of it:
+Three caveats worth knowing before counting on any of it:
 
 - **Infrared is written but has never met its hardware.** Nothing is soldered
   yet, so the overlays stay out of the boot config and no `/dev/lirc*` exists.
@@ -46,6 +47,9 @@ Two caveats worth knowing before counting on any of it:
 - **BadUSB and BadBLE cannot both be live.** The Pi has one usable USB port and
   its direction is a boot-time setting, so switching between them costs a
   reboot. Each module's menu offers the switch.
+- **Bluetooth hears advertisements, not connections.** The onboard radio has no
+  monitor mode, so it cannot follow traffic between other devices. It can
+  capture this Pi's own Bluetooth traffic, already decrypted.
 
 ### What's left to do
 
@@ -57,7 +61,6 @@ Two caveats worth knowing before counting on any of it:
 | iButton (1-Wire) | 1-Wire contact pads on a GPIO pin | `w1-gpio` overlay |
 | GPIO, UART, SPI, I2C tools | Pi 40-pin header | libgpiod, spidev, i2c-dev |
 | U2F / FIDO security key | Micro-USB data port in gadget mode | HID gadget with a FIDO stack |
-| Bluetooth LE | Onboard radio | BlueZ |
 | Wi-Fi (an add-on board on the Flipper) | Onboard 2.4 GHz radio | iw, wpa_supplicant |
 | 128×64 screen with D-pad and back button | 1.3" SH1106 OLED HAT with joystick and keys | luma.oled, gpiod |
 | Battery | LiPo with a charger/UPS board (e.g. PiSugar) | — |
@@ -91,7 +94,7 @@ map above is what actually exists; this is the intended sequence, not progress.
 4. NFC with PN532.
 5. 125 kHz RFID.
 6. Sub-GHz with CC1101.
-7. iButton, Bluetooth LE, Wi-Fi tools.
+7. iButton and Wi-Fi tools.
 8. Enclosure and battery.
 
 ## Legal
