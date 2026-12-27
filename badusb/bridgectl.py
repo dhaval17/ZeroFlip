@@ -11,6 +11,7 @@ responding, Bluetooth link up, HID protocol mode.
     ./bridgectl.py ping            # exit 0 only if a host is connected
     ./bridgectl.py restart         # make the board run code.py again
     ./bridgectl.py drop            # disconnect the current host, advertise again
+    ./bridgectl.py interval        # estimate the link's connection interval
     ./bridgectl.py forget          # erase every pairing saved on the board
     ./bridgectl.py watch           # follow LINK / LED lines until Ctrl-C
 
@@ -27,6 +28,7 @@ shell menu can branch on it.
 """
 import argparse
 import os
+import re
 import sys
 import time
 
@@ -253,6 +255,34 @@ def cmd_drop(args):
     return 0
 
 
+def cmd_interval(args):
+    """Estimate the connection interval, which sets how fast it is safe to type."""
+    reply = ask(args.port, "I", tries=2, wait=20, want="PACE")
+    if not reply:
+        print("no answer from the bridge", file=sys.stderr)
+        return 1
+    print(reply[0])
+    fields = parse_pace(reply[0])
+    if fields is None:
+        print("      - nothing connected, so there is no link to measure")
+        return 1
+    print("      - the link looks like about %.0f ms between connection events"
+          % fields["wait_ms"])
+    print("      - reports closer together than that share an event, and a host")
+    print("        has been seen to drop reports that do; the player spaces them")
+    print("        out from this measurement unless --report-gap says otherwise")
+    return 0
+
+
+def parse_pace(line):
+    """Pull the numbers out of a PACE line, or None if there was no link."""
+    found = dict(re.findall(r"(\w+)_us=(\d+)", line))
+    if "wait" not in found:
+        return None
+    return {"wait_ms": int(found["wait"]) / 1000.0,
+            "median_ms": int(found.get("med", 0)) / 1000.0}
+
+
 def cmd_forget(args):
     """Erase the pairings saved on the board. Hosts must remove theirs too."""
     try:
@@ -362,6 +392,7 @@ def main(argv=None):
                      ("ping", cmd_ping),
                      ("restart", cmd_restart), ("drop", cmd_drop),
                      ("forget", cmd_forget),
+                     ("interval", cmd_interval),
                      ("watch", cmd_watch)):
         sp = sub.add_parser(name)
         sp.set_defaults(func=fn)

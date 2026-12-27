@@ -278,6 +278,30 @@ with `--report-gap MS`, and set it to `0` to turn pacing off. 35 ms clears the
 because the granted interval cannot be read back safely there is no way to
 pick the figure automatically.
 
+## Measuring the link, safely
+
+`python3 bridgectl.py interval` estimates how often the host talks to the
+board, which is what sets how fast it is safe to type:
+
+```
+PACE med_us=305 max_us=9674 wait_us=9094 waits=4 of 60
+      - the link looks like about 9 ms between connection events
+```
+
+It times each report in a burst of 60 all-zero reports — nothing is typed.
+Several notifications fit into one connection event, so most writes return in a
+few hundred microseconds and the occasional one waits for the next event.
+**Those waits are the interval**, and they are reported separately for a reason:
+the average is nothing like it. A link measuring 9 ms between events averages
+about 0.3 ms a report, and `check` has reported `report_us` as low as 1.2 ms on
+the same link. Reading `report_us` as the interval is a mistake — an earlier
+version of these notes made it, and put the figure at 30 ms when it was nearer
+10.
+
+This is the safe way to learn the interval. The obvious way, reading
+`connection_interval` on the connection, waits on the host with no timeout and
+hangs the bridge; see *Link speed*.
+
 ## A modifier goes first
 
 Spacing the reports out fixed every missing character but not one other fault:

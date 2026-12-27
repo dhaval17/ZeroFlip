@@ -155,6 +155,19 @@ def run(commands, mode=1, radio=None, erased=None, identity=None):
     return port.out.decode().splitlines(), report_in.sent, boot
 
 
+class PaceParsingTests(unittest.TestCase):
+    """The PACE line is what sets how fast it is safe to type."""
+
+    def test_reads_the_wait_as_the_interval(self):
+        got = bridgectl.parse_pace(
+            "PACE med_us=305 max_us=9674 wait_us=9094 waits=4 of 60")
+        self.assertAlmostEqual(got["wait_ms"], 9.094)
+        self.assertAlmostEqual(got["median_ms"], 0.305)
+
+    def test_no_link_means_nothing_to_measure(self):
+        self.assertIsNone(bridgectl.parse_pace("PACE not connected"))
+
+
 class FirmwareTests(unittest.TestCase):
     KEY_A = bytes([0, 0, 4, 0, 0, 0, 0, 0])
 
@@ -203,6 +216,29 @@ class FirmwareTests(unittest.TestCase):
         self.assertEqual(report, [self.KEY_A])
         self.assertTrue([x for x in said if x.startswith("INTERVAL refused")], said)
         self.assertFalse([x for x in said if x.startswith("ERR")], said)
+
+    def test_pace_measures_without_typing_anything(self):
+        said, report, boot = run("I\n")
+        self.assertTrue(said[-1].startswith("PACE "), said[-1])
+        # All-zero reports only: measuring must never press a key.
+        self.assertEqual(set(report + boot), {bytes(8)})
+
+    def test_pace_is_always_readable_by_the_host(self):
+        # On fake hardware every write returns inside a microsecond, so there
+        # may be no slow write to pick out. That must not divide by zero, and
+        # the line must still parse: it is what sets the typing speed.
+        said, _, _ = run("I\n")
+        self.assertNotIn("ERR", " ".join(said))
+        fields = bridgectl.parse_pace(said[-1])
+        self.assertIsNotNone(fields, said[-1])
+        self.assertGreaterEqual(fields["wait_ms"], 0.0)
+
+    def test_pace_says_so_when_there_is_no_link(self):
+        radio = make_radio()
+        radio.connected = False
+        said, report, _ = run("I\n", radio=radio)
+        self.assertIn("PACE not connected", said)
+        self.assertEqual(report, [])
 
     def test_diag_ends_with_the_advertised_name(self):
         # bridgectl reads it from here, and a name may contain spaces, so it

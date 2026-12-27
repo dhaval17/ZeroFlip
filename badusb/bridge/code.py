@@ -16,6 +16,7 @@
 #                      S            ask the host to bond (encrypt the link)
 #                      H            name the connected host (HOST ...)
 #                      T            is the host listening? (PROBE ...)
+#                      I            estimate the link's pace (PACE ...)
 #                      F            forget every pairing (FORGOT)
 #     bridge -> host   READY | LINK up|down | LED <2 hex> | ERR <text>
 #
@@ -288,6 +289,37 @@ def time_writes(write):
     return (time.monotonic_ns() - start) // (PROBE_WRITES * 1000)
 
 
+def measure_pace():
+    """Time each report in a burst, to find the connection interval.
+
+    Several notifications fit into one connection event, so a saturated queue
+    does not drain at one report per interval: most writes return at once and
+    the occasional one waits for the next event. Those waits are the interval.
+    That is why the average (report_us) is nothing like it - 4ms average
+    against a 30ms link - and why this reports the waits separately.
+
+    All-zero reports, so nothing is typed. This is the safe way to learn the
+    interval: reading connection_interval waits on the host with no timeout
+    and hung the bridge outright.
+    """
+    idle = bytes(REPORT_LEN)
+    taken = []
+    for _ in range(PROBE_WRITES):
+        before = time.monotonic_ns()
+        keyboard.send_report(idle)
+        taken.append((time.monotonic_ns() - before) // 1000)
+    ranked = sorted(taken)
+    slowest = ranked[-1]
+    # The writes that waited for an event, rather than finding a free slot.
+    # Every write can come back inside a microsecond, leaving nothing to pick
+    # from, so the slowest stands in rather than this dividing by zero.
+    waits = sorted(t for t in taken if t * 2 > slowest and t > 0)
+    if not waits:
+        return ranked[len(ranked) // 2], slowest, slowest, 0
+    return (ranked[len(ranked) // 2], slowest,
+            waits[len(waits) // 2], len(waits))
+
+
 def write_boot(report):
     hid.boot_keyboard_in = report
 
@@ -394,6 +426,13 @@ while True:
             else:
                 say("PROBE report_us=%d boot_us=%d" % (
                     time_writes(keyboard.send_report), time_writes(write_boot)))
+        elif head == "I":
+            if not linked:
+                say("PACE not connected")
+            else:
+                median, slowest, wait, count = measure_pace()
+                say("PACE med_us=%d max_us=%d wait_us=%d waits=%d of %d" % (
+                    median, slowest, wait, count, PROBE_WRITES))
         elif head == "S":
             # Ask the central to bond. Normally the host starts this when it
             # first reads an HID service, but a connection that came up
