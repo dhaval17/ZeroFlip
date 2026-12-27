@@ -56,6 +56,42 @@ Still to do, in rough order of value:
   - Ubertooth One only if Classic BR/EDR is needed.
   - TI CC1352/CC2652 + Sniffle is the strongest.
 
+## 125 kHz RFID
+
+**Reading shipped** — see [`rfid/`](rfid/README.md). An RDM6300 on the serial
+port, with Bluetooth left on. Confirmed with a real card.
+
+Still to do:
+
+- **Writing cards.** An EM4100 card cannot be rewritten; copies go on a
+  **T5577**, which can be set to behave like one. The RDM6300 has no way to
+  write, so this needs a second module that transmits. Not chosen yet.
+- **Other card types and emulation.** HID Prox and Indala need the raw signal,
+  which the RDM6300 does not give out: it decodes EM4100 itself and stays
+  silent for the rest.
+- **Try a saved file on a real Flipper.** The format follows Flipper's
+  documentation, but no file has made the trip.
+- **Deleting and renaming saved cards** from the menu.
+
+## NFC (PN532) — started, no answer from the chip yet
+
+One evening with a red "PN532 V3" board, over I2C and then UART. It never gave a
+valid reply, and it was **not shown to be faulty**: the contact on its pins kept
+dropping out, which spoiled most of the tests. No code was kept.
+
+- **Solder the header first**, and prove the wires before blaming the chip. The
+  first attempts were made with wires pushed into bare holes and mean nothing.
+- **Mode switches** (1 = ON): UART `0 0`, I2C `1 0`, SPI `0 1`. Change them with
+  the power off.
+- **I2C** is the simplest to check: `i2cdetect -y 1` should show `0x24`.
+- **UART** is 115200 baud on the pins marked SDA (its TXD) and SCL (its RXD).
+  The RFID reader has that port now, so NFC should use I2C or SPI.
+- **SPI** has not had a fair test: it was only tried before the header was
+  soldered.
+- **First question to ask it:** GetFirmwareVersion, `00 00 FF 02 FE D4 02 2A 00`.
+  Over UART it needs waking first, with `55 55` and some zeros, then a
+  SAMConfiguration command.
+
 ## Security key (FIDO U2F)
 
 Deferred — the largest software item.
@@ -75,5 +111,4 @@ Deferred — the largest software item.
 
 ## Not yet planned
 
-NFC (PN532), 125 kHz RFID (RDM6300 + T5577 for cloning), Sub-GHz (CC1101),
-iButton (1-Wire), OLED HAT + battery.
+Sub-GHz (CC1101), iButton (1-Wire), OLED HAT + battery.

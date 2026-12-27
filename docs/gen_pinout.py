@@ -34,7 +34,11 @@ PINS = [
 USED = {
     1:  "IR receiver VCC",
     2:  "IR LED supply",
+    4:  "RFID reader 5V",
     6:  "common ground",
+    8:  "taken by the serial port",
+    9:  "RFID reader ground",
+    10: "RFID reader TX",
     11: "IR receive",
     12: "IR transmit (hardware carrier)",
 }
@@ -58,7 +62,9 @@ a(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" he
 a('  <title>Raspberry Pi 40-pin header — pins used by ZeroFlip</title>')
 a('  <desc>The J8 header, odd pins on the left and even on the right. ZeroFlip uses '
   'pin 1 (3V3) for the IR receiver, pin 2 (5V) for the IR LED, pin 6 as common ground, '
-  'pin 11 (GPIO17) for IR receive and pin 12 (GPIO18) for IR transmit.</desc>')
+  'pin 11 (GPIO17) for IR receive and pin 12 (GPIO18) for IR transmit. The RFID reader '
+  'takes pin 4 (5V), pin 9 (ground) and pin 10 (GPIO15); its serial port also claims '
+  'pin 8 (GPIO14), which stays unconnected.</desc>')
 a(f'  <rect width="{W}" height="{H}" fill="#ffffff"/>')
 a('  <g font-family="ui-sans-serif, system-ui, -apple-system, \'Segoe UI\', Helvetica, Arial, sans-serif" fill="#1f2328">')
 

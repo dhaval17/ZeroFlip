@@ -56,6 +56,10 @@ badusb/payloads/**/*.txt
 ir/remotes/*
 !ir/remotes/demo.ir
 
+# RFID cards you save open real doors: any .rfid file is ignored above, and so is
+# anything at all in cards/.
+rfid/cards/
+
 # USB identities you add stay on your device, unless they are shipped ones.
 # A few are tracked because they are generally useful and carry only public,
 # model-level ids; anything else you create is yours and stays here.

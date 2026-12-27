@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 670" width="880" height="670" role="img" aria-label="Raspberry Pi 40-pin header pinout with the pins ZeroFlip uses highlighted">
   <title>Raspberry Pi 40-pin header — pins used by ZeroFlip</title>
-  <desc>The J8 header, odd pins on the left and even on the right. ZeroFlip uses pin 1 (3V3) for the IR receiver, pin 2 (5V) for the IR LED, pin 6 as common ground, pin 11 (GPIO17) for IR receive and pin 12 (GPIO18) for IR transmit.</desc>
+  <desc>The J8 header, odd pins on the left and even on the right. ZeroFlip uses pin 1 (3V3) for the IR receiver, pin 2 (5V) for the IR LED, pin 6 as common ground, pin 11 (GPIO17) for IR receive and pin 12 (GPIO18) for IR transmit. The RFID reader takes pin 4 (5V), pin 9 (ground) and pin 10 (GPIO15); its serial port also claims pin 8 (GPIO14), which stays unconnected.</desc>
   <rect width="880" height="670" fill="#ffffff"/>
   <g font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" fill="#1f2328">
     <text x="30" y="40" font-size="17" font-weight="700">Raspberry Pi 40-pin header (J8)</text>
@@ -19,9 +19,11 @@
     <circle cx="374" cy="140.0" r="8.5" fill="#6e7781"/>
     <text x="374" y="143.6" font-size="10" font-weight="700" text-anchor="middle" fill="#ffffff">3</text>
     <text x="344" y="144.0" font-size="12" font-weight="400" text-anchor="end" fill="#424a53">GPIO2  SDA1</text>
+    <rect x="454" y="129" width="396" height="22" rx="4" fill="#fff8c5"/>
     <circle cx="466" cy="140.0" r="8.5" fill="#bf8700"/>
     <text x="466" y="143.6" font-size="10" font-weight="700" text-anchor="middle" fill="#ffffff">4</text>
-    <text x="496" y="144.0" font-size="12" font-weight="400" text-anchor="start" fill="#1f2328">5V</text>
+    <text x="496" y="144.0" font-size="12" font-weight="700" text-anchor="start" fill="#1f2328">5V</text>
+    <text x="844" y="144.0" font-size="11.5" font-style="italic" text-anchor="end" fill="#9a6700">RFID reader 5V</text>
     <circle cx="374" cy="164.0" r="8.5" fill="#6e7781"/>
     <text x="374" y="167.6" font-size="10" font-weight="700" text-anchor="middle" fill="#ffffff">5</text>
     <text x="344" y="168.0" font-size="12" font-weight="400" text-anchor="end" fill="#424a53">GPIO3  SCL1</text>
@@ -33,15 +35,21 @@
     <circle cx="374" cy="188.0" r="8.5" fill="#6e7781"/>
     <text x="374" y="191.6" font-size="10" font-weight="700" text-anchor="middle" fill="#ffffff">7</text>
     <text x="344" y="192.0" font-size="12" font-weight="400" text-anchor="end" fill="#424a53">GPIO4  GPCLK0</text>
+    <rect x="454" y="177" width="396" height="22" rx="4" fill="#fff8c5"/>
     <circle cx="466" cy="188.0" r="8.5" fill="#6e7781"/>
     <text x="466" y="191.6" font-size="10" font-weight="700" text-anchor="middle" fill="#ffffff">8</text>
-    <text x="496" y="192.0" font-size="12" font-weight="400" text-anchor="start" fill="#424a53">GPIO14  TXD</text>
+    <text x="496" y="192.0" font-size="12" font-weight="700" text-anchor="start" fill="#1f2328">GPIO14  TXD</text>
+    <text x="844" y="192.0" font-size="11.5" font-style="italic" text-anchor="end" fill="#9a6700">taken by the serial port</text>
+    <rect x="30" y="201" width="356" height="22" rx="4" fill="#fff8c5"/>
     <circle cx="374" cy="212.0" r="8.5" fill="#1f2328"/>
     <text x="374" y="215.6" font-size="10" font-weight="700" text-anchor="middle" fill="#ffffff">9</text>
-    <text x="344" y="216.0" font-size="12" font-weight="400" text-anchor="end" fill="#1f2328">GND</text>
+    <text x="344" y="216.0" font-size="12" font-weight="700" text-anchor="end" fill="#1f2328">GND</text>
+    <text x="36" y="216.0" font-size="11.5" font-style="italic" text-anchor="start" fill="#9a6700">RFID reader ground</text>
+    <rect x="454" y="201" width="396" height="22" rx="4" fill="#fff8c5"/>
     <circle cx="466" cy="212.0" r="8.5" fill="#6e7781"/>
     <text x="466" y="215.6" font-size="10" font-weight="700" text-anchor="middle" fill="#ffffff">10</text>
-    <text x="496" y="216.0" font-size="12" font-weight="400" text-anchor="start" fill="#424a53">GPIO15  RXD</text>
+    <text x="496" y="216.0" font-size="12" font-weight="700" text-anchor="start" fill="#1f2328">GPIO15  RXD</text>
+    <text x="844" y="216.0" font-size="11.5" font-style="italic" text-anchor="end" fill="#9a6700">RFID reader TX</text>
     <rect x="30" y="225" width="356" height="22" rx="4" fill="#fff8c5"/>
     <circle cx="374" cy="236.0" r="8.5" fill="#6e7781"/>
     <text x="374" y="239.6" font-size="10" font-weight="700" text-anchor="middle" fill="#ffffff">11</text>

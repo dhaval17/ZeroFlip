@@ -5,9 +5,9 @@ built on a **Raspberry Pi Zero 2 W**. ZeroFlip aims to cover the features of the
 Flipper Zero with off-the-shelf add-on modules, and to use more of what a full
 Linux board can do.
 
-> Status: early. The CLI launcher and four modules work — BadUSB, BadBLE,
-> Infrared and Bluetooth. The rest are planned; see the feature map below for
-> what exists and what does not.
+> Status: early. The CLI launcher and five modules work — BadUSB, BadBLE,
+> Infrared, Bluetooth and RFID. The rest are planned; see the feature map below
+> for what exists and what does not.
 
 ## Running it
 
@@ -33,6 +33,8 @@ itself to the menu:
   yet, so it has never met its hardware.
 - [Bluetooth](bluetooth/) — listen to what is advertising nearby, with the Pi's
   own radio or with the BadBLE board.
+- [RFID](rfid/) — read 125 kHz EM4100 cards and fobs, and save them as Flipper
+  files.
 
 Each module's folder has a README of its own covering how it works and what it
 cannot do.
@@ -49,8 +51,9 @@ Modules that ship and appear in the menu.
 | BadBLE (keystroke injection over Bluetooth) | nRF52840 board (nice!nano) on the USB port in host mode | CircuitPython bridge + `adafruit_ble` HID |
 | Infrared send and receive | IR receiver (TSOP38238) and IR LED with transistor driver | `gpio-ir` / `gpio-ir-tx` overlays, `ir-ctl` |
 | Bluetooth LE | Onboard radio, or the nice!nano | raw HCI socket, no dependencies |
+| 125 kHz RFID: read and save EM4100 cards | RDM6300 module on the serial port | pyserial |
 
-Three caveats worth knowing before counting on any of it:
+Four caveats worth knowing before counting on any of it:
 
 - **Infrared is written but has never met its hardware.** Nothing is soldered
   yet, so the overlays stay out of the boot config and no `/dev/lirc*` exists.
@@ -61,14 +64,16 @@ Three caveats worth knowing before counting on any of it:
 - **Bluetooth hears advertisements, not connections.** The onboard radio has no
   monitor mode, so it cannot follow traffic between other devices. It can
   capture this Pi's own Bluetooth traffic, already decrypted.
+- **RFID reads one kind of card and writes none.** The RDM6300 hears EM4100
+  only: not HID Prox, and not NFC, which is another radio altogether.
 
 ### What's left to do
 
 | Flipper Zero feature | ZeroFlip hardware | Linux / software route |
 | --- | --- | --- |
 | Sub-GHz radio (300–928 MHz) | CC1101 module on SPI | spidev, custom driver |
-| 125 kHz RFID (EM4100, HID Prox) | 125 kHz reader module (e.g. RDM6300 on UART), T5577 writer for cloning | pyserial / custom driver |
-| NFC (13.56 MHz, ISO 14443 A/B, MIFARE, NTAG) | PN532 on I2C or SPI | libnfc |
+| 125 kHz RFID: other card types (HID Prox and others), writing, emulating | A 125 kHz front end that can also transmit, and T5577 cards to write to | custom driver |
+| NFC (13.56 MHz, ISO 14443 A/B, MIFARE, NTAG) | PN532 on I2C, SPI or UART | libnfc |
 | iButton (1-Wire) | 1-Wire contact pads on a GPIO pin | `w1-gpio` overlay |
 | GPIO, UART, SPI, I2C tools | Pi 40-pin header | libgpiod, spidev, i2c-dev |
 | U2F / FIDO security key | Micro-USB data port in gadget mode | HID gadget with a FIDO stack |
@@ -95,9 +100,10 @@ The parts each shipped module is built from are listed in
 
 Researched plans and parts for the next modules are in [TODO.md](TODO.md).
 
-The order has not held in practice: steps 2 and 3 shipped while step 1's
-screen is still outstanding, which is why the menu runs over SSH. The feature
-map above is what actually exists; this is the intended sequence, not progress.
+The order has not held in practice: steps 2 and 3, and the reading half of
+step 5, shipped while step 1's screen is still outstanding, which is why the
+menu runs over SSH. The feature map above is what actually exists; this is the
+intended sequence, not progress.
 
 1. Base: OS image, display and buttons, menu framework, settings.
 2. Infrared: learn, save and replay remotes.
