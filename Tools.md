@@ -98,9 +98,14 @@ the pin numbers in the photograph are not used — everything goes over USB.
 | Part | Role |
 | --- | --- |
 | None | The Pi Zero 2 W's own radio does it |
+| *(optional)* nice!nano, as fitted for BadBLE | A second radio, with an aerial of its own |
 
 No added components, and nothing to install: the standard library opens the
 raw HCI socket the scanner reads from.
+
+If the BadBLE board is plugged in, the module can scan with that instead. It
+is the same board doing a different job, so it costs nothing extra — see
+[bluetooth/README.md](bluetooth/README.md) for which to pick and why.
 
 **The catch is the antenna, not the parts.** Wi-Fi and Bluetooth share one chip
 and one aerial on this board, so a long scan slows anything running over Wi-Fi

@@ -8,6 +8,7 @@ project has already had once.
 import os
 import re
 import subprocess
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -66,6 +67,44 @@ class SurvivesTests(unittest.TestCase):
     def test_going_back_from_the_address_prompt(self):
         result = run("bluetooth_watch", stdin="b\n")
         self.assert_survived(result, "backing out of watch")
+
+
+class RadioChoiceTests(unittest.TestCase):
+    """Which radio listens is remembered between runs, like the target OS."""
+
+    def _with_stored(self, value):
+        """Run bluetooth_get_radio against a stored choice, as root would."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "radio")
+            if value is not None:
+                with open(path, "w") as handle:
+                    handle.write(value)
+            return run('BLUETOOTH_RADIO_FILE=%s; bluetooth_get_radio' % path)
+
+    def test_the_pi_is_the_default(self):
+        self.assertIn("pi", self._with_stored(None).stdout.split())
+
+    def test_the_board_is_remembered(self):
+        self.assertIn("nano", self._with_stored("nano\n").stdout.split())
+
+    def test_rubbish_falls_back_rather_than_being_passed_on(self):
+        # It is handed to --radio, which only accepts the two.
+        for stored in ("", "   ", "wifi", "NANO!"):
+            words = self._with_stored(stored).stdout.split()
+            self.assertIn("pi", words, repr(stored))
+
+    def test_the_board_port_comes_from_badble_when_it_is_loaded(self):
+        # BadBLE is the one place that knows how to find the data serial.
+        result = run('. badusb/module.sh; . badble/module.sh; '
+                     'BADBLE_PORT=/dev/ttyACM7 bluetooth_nano_port')
+        self.assertIn("/dev/ttyACM7", result.stdout)
+
+    def test_the_board_port_has_a_fallback_without_badble(self):
+        result = run("bluetooth_nano_port")
+        self.assert_survived(result, "asking for the board port")
+        self.assertIn("/dev/ttyACM", result.stdout)
+
+    assert_survived = SurvivesTests.assert_survived
 
 
 class RegistrationTests(unittest.TestCase):

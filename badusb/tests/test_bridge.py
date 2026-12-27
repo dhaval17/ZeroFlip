@@ -100,18 +100,31 @@ class Connection:
 def make_radio(conn=None):
     """A fake BLERadio with one paired host connected."""
     conn = conn or Connection()
-    adverts = []
+    adverts, stopped_adverts = [], []
     radio = types.SimpleNamespace(connected=True, connections=[conn],
                                   advertising=False, adverts=adverts,
-                                  start_advertising=adverts.append)
+                                  stopped_adverts=stopped_adverts,
+                                  start_advertising=adverts.append,
+                                  stop_advertising=lambda:
+                                      stopped_adverts.append(True))
     return radio
 
 
-def run(commands, mode=1, radio=None, erased=None, identity=None):
+def scan_entry(address=b"\xff\xee\xdd\xcc\xbb\xaa", kind=0, rssi=-55,
+               scan_response=False, data=b"\x02\x01\x06"):
+    """A fake _bleio.ScanEntry. address_bytes is least significant first."""
+    return types.SimpleNamespace(
+        address=types.SimpleNamespace(address_bytes=address, type=kind),
+        rssi=rssi, scan_response=scan_response, advertisement_bytes=data)
+
+
+def run(commands, mode=1, radio=None, erased=None, identity=None,
+        entries=None):
     """Feed commands to the firmware; return (lines said, report, boot)."""
     port, report_in, boot = Port(commands), ReportIn(), []
     info = {}
     battery = types.SimpleNamespace(level=None)
+    scans, stopped = [], []
     erased = [] if erased is None else erased
 
     class HIDService:
@@ -124,7 +137,9 @@ def run(commands, mode=1, radio=None, erased=None, identity=None):
     std = "adafruit_ble.services.standard"
     fakes = {
         "_bleio": {"UUID": int, "adapter": types.SimpleNamespace(
-            erase_bonding=lambda: erased.append(True))},
+            erase_bonding=lambda: erased.append(True),
+            start_scan=lambda **kw: (scans.append(kw) or list(entries or [])),
+            stop_scan=lambda: stopped.append(True))},
         "usb_cdc": {"data": port},
         "adafruit_ble": {"BLERadio": lambda: radio},
         "adafruit_ble.advertising": {},
@@ -158,6 +173,8 @@ def run(commands, mode=1, radio=None, erased=None, identity=None):
                 pass
     radio.info = info
     radio.battery = battery
+    radio.scans = scans
+    radio.stopped = stopped
     return port.out.decode().splitlines(), report_in.sent, boot
 
 
@@ -250,6 +267,76 @@ class FirmwareTests(unittest.TestCase):
         # connection, which is what frees the single host slot.
         self.assertEqual(len(radio.adverts), 1)
         self.assertIn("LINK up", said)
+
+    def _idle_radio(self):
+        radio = make_radio()
+        radio.connections = []          # scanning is refused while linked
+        return radio
+
+    def test_scanning_reports_each_advertisement(self):
+        radio = self._idle_radio()
+        said, _, _ = run("C 5\n", radio=radio, entries=[
+            scan_entry(rssi=-40),
+            scan_entry(address=b"\x11\x00\x00\x00\x00\x00", rssi=-90,
+                       scan_response=True, data=b"\x03\x09Hi")])
+        self.assertIn("ADV AA:BB:CC:DD:EE:FF 0 -40 0 020106", said)
+        self.assertIn("ADV 00:00:00:00:00:11 0 -90 1 03094869", said)
+        self.assertIn("SCANNED 2", said)
+
+    def test_the_count_lets_the_host_notice_dropped_lines(self):
+        # say() drops output when the serial buffer fills, and a busy scan is
+        # the one thing here that can fill it.
+        radio = self._idle_radio()
+        said, _, _ = run("C 5\n", radio=radio,
+                         entries=[scan_entry() for _ in range(7)])
+        self.assertIn("SCANNED 7", said)
+
+    def test_scanning_passes_the_asked_for_settings(self):
+        radio = self._idle_radio()
+        run("C 12 1\n", radio=radio, entries=[])
+        self.assertEqual(radio.scans[0]["timeout"], 12.0)
+        self.assertTrue(radio.scans[0]["active"])
+        # A default minimum_rssi quietly drops weak advertisers, which would
+        # make this radio disagree with the Pi's for no visible reason.
+        self.assertLessEqual(radio.scans[0]["minimum_rssi"], -120)
+
+    def test_scanning_is_passive_unless_asked(self):
+        radio = self._idle_radio()
+        run("C 5\n", radio=radio, entries=[])
+        self.assertFalse(radio.scans[0]["active"])
+
+    def test_advertising_stops_before_the_scan(self):
+        # One radio cannot shout and listen at once: with the advert running
+        # the controller returns BUSY, which reads as a firmware fault.
+        radio = self._idle_radio()
+        before = len(radio.adverts)
+        run("C 5\n", radio=radio, entries=[scan_entry()])
+        self.assertTrue(radio.stopped_adverts, "it scanned while advertising")
+        # And it goes back on air afterwards rather than staying silent.
+        self.assertGreater(len(radio.adverts), before)
+
+    def test_the_scan_is_always_stopped(self):
+        radio = self._idle_radio()
+        run("C 5\n", radio=radio, entries=[scan_entry()])
+        self.assertTrue(radio.stopped)
+
+    def test_scanning_is_refused_while_a_host_is_connected(self):
+        # One radio cannot give a keyboard link its timing and chase
+        # advertisements at once; a stuttering keyboard is the worse trade.
+        said, _, _ = run("C 5\n", radio=make_radio(), entries=[scan_entry()])
+        self.assertTrue([x for x in said if "would disturb" in x], said)
+        self.assertFalse([x for x in said if x.startswith("ADV")], said)
+
+    def test_a_silly_scan_length_is_refused(self):
+        for bad in ("C 0\n", "C 300\n", "C -5\n"):
+            said, _, _ = run(bad, radio=self._idle_radio(), entries=[])
+            self.assertTrue([x for x in said if x.startswith("ERR")], bad)
+
+    def test_rubbish_arguments_do_not_stop_the_bridge(self):
+        said, _, _ = run("C zz\nD\n", radio=self._idle_radio(), entries=[])
+        self.assertTrue([x for x in said if x.startswith("ERR bad scan")], said)
+        # Still answering afterwards, rather than having fallen over.
+        self.assertTrue(said[-1].startswith("DIAG"), said[-1])
 
     def test_it_reports_a_plausible_battery_charge(self):
         # Every other Bluetooth keyboard shows one, so reporting none stands

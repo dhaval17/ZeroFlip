@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import advertising                                            # noqa: E402
 import hciscan                                                # noqa: E402
+import nanoscan                                               # noqa: E402
 
 
 class Device:
@@ -66,10 +67,25 @@ class Device:
         return advertising.summary(self.fields)
 
 
-def collect(seconds, active, device=0, on_new=None):
+PI, NANO = "pi", "nano"
+
+
+def open_scanner(args):
+    """The scanner for the chosen radio.
+
+    Both give back the same Reports carrying raw advertising bytes, so
+    everything past this point - decoding, folding, display - is the same
+    whichever radio was used.
+    """
+    if getattr(args, "radio", PI) == NANO:
+        return nanoscan.NanoScanner(port=args.port, active=args.active)
+    return hciscan.Scanner(device=args.device, active=args.active)
+
+
+def collect(scanner, seconds, on_new=None):
     """Scan for this long, returning devices keyed by address."""
     devices = {}
-    with hciscan.Scanner(device=device, active=active) as scanner:
+    with scanner:
         for report in scanner.listen(seconds):
             known = devices.get(report.address)
             if known is None:
@@ -88,8 +104,9 @@ def bar(rssi):
 
 
 def cmd_scan(args):
-    print("Listening for %d seconds (%s scan). Advertisements only."
-          % (args.seconds, "active" if args.active else "passive"))
+    print("Listening for %d seconds (%s scan) on %s. Advertisements only."
+          % (args.seconds, "active" if args.active else "passive",
+             "the nice!nano" if args.radio == NANO else "the Pi's radio"))
     if args.active:
         print("Active scanning transmits scan requests, so it is not quiet.")
     print()
@@ -98,11 +115,18 @@ def cmd_scan(args):
         print("  + %-17s %4d dBm  %s"
               % (dev.address, dev.rssi, dev.summary or ""))
 
+    scanner = open_scanner(args)
     try:
-        devices = collect(args.seconds, args.active, args.device, announce)
-    except hciscan.HCIError as exc:
+        devices = collect(scanner, args.seconds, announce)
+    except hciscan.ScanError as exc:
         print("\n%s" % exc, file=sys.stderr)
         return 1
+    lost = getattr(scanner, "lost", 0)
+    if lost:
+        # The board counts what it heard; a gap means lines were dropped on
+        # the way back, not that the room went quiet.
+        print("\n%d advertisement%s were lost between the board and here."
+              % (lost, "" if lost == 1 else "s"))
 
     named = [d for d in devices.values() if d.name]
     print("\n%d device%s heard, %d of them named.\n"
@@ -131,7 +155,7 @@ def cmd_watch(args):
           % (target, args.seconds))
     heard = 0
     try:
-        with hciscan.Scanner(device=args.device, active=args.active) as scan:
+        with open_scanner(args) as scan:
             for report in scan.listen(args.seconds):
                 if report.address.upper() != target:
                     continue
@@ -141,7 +165,7 @@ def cmd_watch(args):
                       % (time.strftime("%H:%M:%S"), report.rssi,
                          bar(report.rssi),
                          advertising.summary(described) or report.kind))
-    except hciscan.HCIError as exc:
+    except hciscan.ScanError as exc:
         print("\n%s" % exc, file=sys.stderr)
         return 1
     except KeyboardInterrupt:
@@ -211,16 +235,28 @@ def build_parser():
                         help="adapter number (default: hci0)")
     subs = parser.add_subparsers(dest="command")
 
-    scan = subs.add_parser("scan", help="list what is advertising nearby")
+    def radio_options(sub):
+        """The radio choice belongs to the commands that actually listen."""
+        sub.add_argument("--radio", choices=(PI, NANO), default=PI,
+                         help="which radio to listen with: the Pi's own, or "
+                              "the nice!nano bridge board, which has an "
+                              "aerial of its own and does not share one "
+                              "with Wi-Fi")
+        sub.add_argument("--port", default=nanoscan.DEFAULT_PORT,
+                         help="the board's data serial, for --radio nano")
+        sub.add_argument("--active", action="store_true",
+                         help="ask devices for their names (transmits)")
+        return sub
+
+    scan = radio_options(
+        subs.add_parser("scan", help="list what is advertising nearby"))
     scan.add_argument("-s", "--seconds", type=int, default=10)
-    scan.add_argument("--active", action="store_true",
-                      help="ask devices for their names (transmits)")
     scan.set_defaults(func=cmd_scan)
 
-    watch = subs.add_parser("watch", help="follow one device's signal")
+    watch = radio_options(
+        subs.add_parser("watch", help="follow one device's signal"))
     watch.add_argument("address")
     watch.add_argument("-s", "--seconds", type=int, default=30)
-    watch.add_argument("--active", action="store_true")
     watch.set_defaults(func=cmd_watch)
 
     info = subs.add_parser("info", help="what this radio is and is not")

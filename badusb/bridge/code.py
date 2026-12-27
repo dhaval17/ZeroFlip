@@ -17,6 +17,7 @@
 #                      H            name the connected host (HOST ...)
 #                      T            is the host listening? (PROBE ...)
 #                      I            estimate the link's pace (PACE ...)
+#                      C <s> <a>    scan for <s> seconds (ADV ..., SCANNED)
 #                      F            forget every pairing (FORGOT)
 #     bridge -> host   READY | LINK up|down | LED <2 hex> | ERR <text>
 #
@@ -97,6 +98,22 @@ port.write_timeout = 0
 port.reset_input_buffer()
 
 
+HEX = "0123456789abcdef"
+
+
+def tohex(data):
+    """Bytes to a hex string.
+
+    CircuitPython has had bytes.fromhex missing before now, and reaching for
+    a method that is not there costs a board that looks merely unresponsive,
+    so this does it by hand rather than trusting bytes.hex() to exist.
+    """
+    out = ""
+    for byte in data:
+        out += HEX[byte >> 4] + HEX[byte & 0x0F]
+    return out
+
+
 def unhex(text):
     """Decode an even-length hex string to bytes.
 
@@ -166,6 +183,52 @@ def pick_battery_level():
         return random.randint(low, high)
     except (ImportError, AttributeError):
         return low + (time.monotonic_ns() // 1000) % (high - low + 1)
+
+
+def scan(seconds, active):
+    """Listen for advertisements and report each one to the host.
+
+    The board has its own radio and its own aerial, which is the point of
+    offering it: the Pi shares one chip and one antenna between Wi-Fi and
+    Bluetooth, so scanning there slows anything running over Wi-Fi.
+
+    Raw advertising bytes go back untouched, so the host decodes a scan from
+    this radio with exactly the same code as one from the Pi's.
+    """
+    global next_advert, on_air
+    heard = 0
+    # Advertising has to stop first. One radio cannot be shouting and
+    # listening at once: with the advert running, start_scan comes back as
+    # NRF_ERROR_BUSY (0x0011), which reads as a firmware fault rather than
+    # what it is. The main loop puts the advert back when the scan ends.
+    try:
+        ble.stop_advertising()
+    except Exception:
+        pass
+    on_air = False
+    # minimum_rssi has a default that quietly drops weak advertisers, which
+    # would make this radio disagree with the Pi's for no visible reason.
+    entries = _bleio.adapter.start_scan(
+        buffer_size=1024, active=active, timeout=seconds, minimum_rssi=-127)
+    try:
+        for entry in entries:
+            heard += 1
+            address = entry.address
+            raw = bytes(reversed(address.address_bytes))
+            dotted = ""
+            for byte in raw:
+                dotted += ("" if not dotted else ":") + tohex(bytes([byte]))
+            say("ADV %s %d %d %d %s" % (
+                dotted.upper(), address.type, entry.rssi,
+                1 if entry.scan_response else 0,
+                tohex(entry.advertisement_bytes)))
+    finally:
+        _bleio.adapter.stop_scan()
+        next_advert = 0            # start advertising again without waiting
+    # The count is the host's check on its own line count: say() drops output
+    # when the serial buffer fills, and a scan is the one thing here that can
+    # fill it.
+    say("SCANNED %d" % heard)
 
 
 def load_identity():
@@ -478,6 +541,27 @@ while True:
             else:
                 say("PROBE report_us=%d boot_us=%d" % (
                     time_writes(keyboard.send_report), time_writes(write_boot)))
+        elif head == "C":
+            # Not while a host is connected: one radio cannot give a keyboard
+            # link its timing and chase advertisements at the same time, and
+            # a stuttering keyboard is a worse trade than a refused scan.
+            if linked:
+                say("ERR scanning would disturb the connected host")
+                continue
+            parts = line[1:].split()
+            try:
+                seconds = float(parts[0]) if parts else 5.0
+                active = len(parts) > 1 and parts[1] == "1"
+            except ValueError:
+                say("ERR bad scan arguments: %s" % line[1:].strip())
+                continue
+            if seconds <= 0 or seconds > 120:
+                say("ERR scan length must be 1 to 120 seconds")
+                continue
+            try:
+                scan(seconds, active)
+            except Exception as exc:
+                say("ERR scan failed: %s" % exc)
         elif head == "I":
             if not linked:
                 say("PACE not connected")

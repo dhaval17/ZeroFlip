@@ -37,7 +37,7 @@ Modules that ship and appear in the menu.
 | BadUSB (keystroke injection) | Micro-USB data port in gadget mode | `dwc2` + `libcomposite` HID gadget |
 | BadBLE (keystroke injection over Bluetooth) | nRF52840 board (nice!nano) on the USB port in host mode | CircuitPython bridge + `adafruit_ble` HID |
 | Infrared send and receive | IR receiver (TSOP38238) and IR LED with transistor driver | `gpio-ir` / `gpio-ir-tx` overlays, `ir-ctl` |
-| Bluetooth LE | Onboard radio | raw HCI socket, no dependencies |
+| Bluetooth LE | Onboard radio, or the nice!nano | raw HCI socket, no dependencies |
 
 Three caveats worth knowing before counting on any of it:
 

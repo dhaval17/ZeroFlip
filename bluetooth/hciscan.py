@@ -52,7 +52,15 @@ ADDRESS_TYPES = {0x00: "public", 0x01: "random",
                  0x02: "public (resolved)", 0x03: "random (resolved)"}
 
 
-class HCIError(Exception):
+class ScanError(Exception):
+    """A scan could not be started or did not finish.
+
+    The base for both radios: the caller asked for a scan and did not get
+    one, and which radio disappointed it is in the message.
+    """
+
+
+class HCIError(ScanError):
     """The controller refused, or the socket could not be opened."""
 
 

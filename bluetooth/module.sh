@@ -15,6 +15,67 @@
 
 BLUETOOTH_DIR_NAME="bluetooth"
 
+# Which radio to listen with. The Pi's own shares a chip and an aerial with
+# Wi-Fi; the nice!nano bridge board has its own, so a scan there does not slow
+# an SSH session. Kept where the other module choices live.
+BLUETOOTH_STATE_DIR=/var/lib/zeroflip
+BLUETOOTH_RADIO_FILE="$BLUETOOTH_STATE_DIR/bluetooth-radio"
+BLUETOOTH_RADIO_DEFAULT="pi"
+BLUETOOTH_NANO_PORT_DEFAULT="/dev/ttyACM1"
+
+bluetooth_get_radio() {
+  local r=""
+  [[ -f $BLUETOOTH_RADIO_FILE ]] &&
+    r="$(tr -d "[:space:]" < "$BLUETOOTH_RADIO_FILE" 2>/dev/null || true)"
+  case "$r" in pi | nano) ;; *) r="$BLUETOOTH_RADIO_DEFAULT" ;; esac
+  printf '%s\n' "$r"
+}
+
+# The bridge's data serial, shared with BadBLE - which defines badble_port when
+# its module is loaded, and is the one place that knows how to find it.
+bluetooth_nano_port() {
+  if declare -F badble_port >/dev/null; then
+    badble_port
+  else
+    printf '%s\n' "${BADBLE_PORT:-$BLUETOOTH_NANO_PORT_DEFAULT}"
+  fi
+}
+
+bluetooth_choose_radio() {
+  local choice current
+  current="$(bluetooth_get_radio)"
+  echo
+  zf_info "Which radio listens. Both decode to the same thing; they differ"
+  zf_info "in which aerial does the listening."
+  echo
+  printf '   1)  pi     the Pi'"'"'s own radio%s\n' \
+    "$([[ $current == pi ]] && echo '   (current)')"
+  zf_info "          shares one chip and aerial with Wi-Fi, so a long scan"
+  zf_info "          slows anything over Wi-Fi, SSH included"
+  printf '   2)  nano   the nice!nano bridge board%s\n' \
+    "$([[ $current == nano ]] && echo '   (current)')"
+  zf_info "          its own radio and aerial, so Wi-Fi is untouched - but"
+  zf_info "          it cannot scan while a host is connected to BadBLE"
+  echo
+  choice="$(zf_ask "Radio [1-2, b to go back]:")" || return 0
+  case "$choice" in
+    1) choice=pi ;;
+    2) choice=nano ;;
+    *) zf_err "Not a listed choice."; zf_pause; return 0 ;;
+  esac
+  mkdir -p "$BLUETOOTH_STATE_DIR"
+  if printf '%s\n' "$choice" > "$BLUETOOTH_RADIO_FILE"; then
+    zf_ok "Listening with: $choice"
+    if [[ $choice == nano ]] && [[ ! -e "$(bluetooth_nano_port)" ]]; then
+      zf_warn "The board is not at $(bluetooth_nano_port) right now."
+      zf_warn "Check BadBLE > Bridge status before scanning."
+    fi
+  else
+    zf_err "Could not save the choice."
+  fi
+  zf_pause
+}
+
 bluetooth_adapter() { echo "hci${1:-0}"; }
 
 bluetooth_adapter_present() { [[ -d /sys/class/bluetooth/hci0 ]]; }
@@ -26,7 +87,22 @@ bluetooth_adapter_up() {
 }
 
 bluetooth_status() {
-  local d="$ZF_ROOT/$BLUETOOTH_DIR_NAME"
+  local d="$ZF_ROOT/$BLUETOOTH_DIR_NAME" radio port
+  radio="$(bluetooth_get_radio)"
+  port="$(bluetooth_nano_port)"
+
+  if [[ $radio == nano ]]; then
+    if [[ -e $port ]]; then
+      zf_ok "Radio       : nice!nano bridge at $port"
+    else
+      zf_warn "Radio       : nice!nano selected, but nothing at $port"
+      zf_info "              see BadBLE > Bridge status"
+    fi
+    zf_info "              Wi-Fi is untouched by scans on this radio"
+    echo
+  else
+    zf_ok "Radio       : the Pi's own"
+  fi
 
   if ! bluetooth_adapter_present; then
     zf_warn "Adapter     : no hci0"
@@ -72,8 +148,9 @@ bluetooth_scan() {                       # bluetooth_scan [--active]
   fi
   secs="$(bluetooth_ask_seconds 10)" || return 0
   echo
-  ( cd "$d" && python3 zeroflip_bt.py scan --seconds "$secs" ${1:+--active} ) \
-    || zf_err "The scan did not finish."
+  ( cd "$d" && python3 zeroflip_bt.py scan --seconds "$secs" \
+      --radio "$(bluetooth_get_radio)" --port "$(bluetooth_nano_port)" \
+      ${1:+--active} ) || zf_err "The scan did not finish."
   zf_pause
 }
 
@@ -90,7 +167,8 @@ bluetooth_watch() {
   fi
   secs="$(bluetooth_ask_seconds 30)" || return 0
   echo
-  ( cd "$d" && python3 zeroflip_bt.py watch "$addr" --seconds "$secs" ) \
+  ( cd "$d" && python3 zeroflip_bt.py watch "$addr" --seconds "$secs" \
+      --radio "$(bluetooth_get_radio)" --port "$(bluetooth_nano_port)" ) \
     || zf_err "Nothing heard from that address."
   zf_pause
 }
@@ -114,8 +192,10 @@ bluetooth_menu() {
   local d="$ZF_ROOT/$BLUETOOTH_DIR_NAME" choice
   while true; do
     zf_banner
-    zf_title "Bluetooth - listen to what is advertising nearby"
-    if ! bluetooth_adapter_present; then
+    zf_title "Bluetooth - listen to what is advertising nearby ($(bluetooth_get_radio))"
+    if [[ $(bluetooth_get_radio) == nano ]]; then
+      :                               # the board is checked when a scan runs
+    elif ! bluetooth_adapter_present; then
       zf_warn "No hci0: the radio is missing or disabled."
       echo
     elif ! bluetooth_adapter_up; then
@@ -129,6 +209,7 @@ bluetooth_menu() {
    4)  Adapter and limits              (what it can and cannot hear)
    5)  Capture HCI traffic to a pcap   (this Pi's own traffic)
    6)  Run module self-tests
+   7)  Radio                           (the Pi, or the nice!nano)
    b)  Back
 
 MENU
@@ -141,6 +222,7 @@ MENU
       5) bluetooth_capture ;;
       6) echo; ( cd "$d" && python3 -m unittest discover -s tests ) \
            || zf_err "Tests failed."; zf_pause ;;
+      7) bluetooth_choose_radio ;;
       b | B | q | Q) return 0 ;;
       *) ;;
     esac

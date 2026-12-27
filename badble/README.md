@@ -73,6 +73,19 @@ You also need a USB OTG adapter to plug the board into the Pi's micro-USB port.
 4. **Unplug the board and plug it back in**, or tap reset *once*. `boot.py` only runs at power-on, so the second
    serial — the data one the Pi sends reports over — does not exist until it has.
 
+## It can scan, too
+
+The board's radio is not only for pretending to be a keyboard. ZeroFlip's
+Bluetooth module can scan with it instead of the Pi's own radio — useful
+because the Pi shares one chip and aerial between Wi-Fi and Bluetooth, so
+scanning there slows an SSH session and scanning here does not. See
+[`bluetooth/README.md`](../bluetooth/README.md); the bridge firmware grows one
+command for it.
+
+It will not scan while a host is connected, and it stops advertising while a
+scan runs. One radio cannot do two jobs at once, and a stuttering keyboard is a
+worse trade than a refused scan.
+
 ## First run
 
 The first time a nice!nano is plugged in, `badble/first_run.sh` walks the whole

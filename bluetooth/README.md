@@ -24,12 +24,39 @@ What it *can* capture is Bluetooth traffic **this Pi is part of**, through
 so it is already decrypted and parsed — something a radio sniffer cannot give
 you — but it is this device's own conversations only.
 
+## Which radio
+
+There are two, and `Radio` in the menu chooses between them. The choice is
+remembered, and the menu title shows which is in use.
+
+| | The Pi's own | The nice!nano |
+| --- | --- | --- |
+| Aerial | shared with Wi-Fi | its own |
+| Effect on SSH | a long scan slows it | none |
+| Needs | nothing | the BadBLE board plugged in, USB port in host mode |
+| While BadBLE has a host | fine | refuses to scan |
+
+**Both decode to the same thing.** The board sends back raw advertising bytes
+and the Pi decodes them with the same code it uses for its own radio, so a scan
+looks identical whichever did the listening. They see the same room: the same
+devices turn up on both, give or take what was transmitting at the time.
+
+**The board cannot be a keyboard and a scanner at once.** One radio cannot give
+a keyboard link its timing and chase advertisements at the same time, so the
+firmware refuses to scan while a host is connected to BadBLE. Drop the host
+first, or scan with the Pi.
+
+It also stops advertising for the duration of a scan — the controller returns
+BUSY otherwise, which reads as a firmware fault rather than as "it is already
+shouting". The advert goes back up when the scan ends.
+
 ## Using it
 
 From the menu, or directly:
 
 ```bash
-sudo ./zeroflip_bt.py scan                 # 10 seconds, passive
+sudo ./zeroflip_bt.py scan                 # 10 seconds, passive, Pi radio
+sudo ./zeroflip_bt.py scan --radio nano    # listen with the bridge board
 sudo ./zeroflip_bt.py scan -s 30 --active  # also ask devices for their names
 sudo ./zeroflip_bt.py watch AA:BB:CC:DD:EE:FF
 sudo ./zeroflip_bt.py info
@@ -88,7 +115,8 @@ Three pieces, split so that most of the code can be tested without a radio:
 | File | Does |
 | --- | --- |
 | [`advertising.py`](advertising.py) | Decodes advertising bytes: records, flags, names, services, beacons |
-| [`hciscan.py`](hciscan.py) | Talks to the controller over a raw HCI socket |
+| [`hciscan.py`](hciscan.py) | Talks to the Pi's controller over a raw HCI socket |
+| [`nanoscan.py`](nanoscan.py) | Drives a scan on the nice!nano, over its serial |
 | [`zeroflip_bt.py`](zeroflip_bt.py) | The commands, and folding many packets into one device |
 
 No dependencies. The standard library opens `AF_BLUETOOTH` sockets on its own,
@@ -100,9 +128,15 @@ fields kept from the first packet that carried them.
 
 ## Two traps
 
-**Wi-Fi and Bluetooth share one chip and one antenna.** A long scan slows
-anything running over Wi-Fi, SSH sessions included. Scans are timed rather than
-open-ended for that reason; if you are working over SSH, keep them short.
+**Wi-Fi and Bluetooth share one chip and one antenna** — on the Pi. A long scan
+slows anything running over Wi-Fi, SSH sessions included. Scans are timed rather
+than open-ended for that reason; if you are working over SSH, keep them short,
+or switch the radio to the board, which has an aerial of its own.
+
+**Lines can be lost coming back from the board.** Its serial writes are
+non-blocking and it drops output rather than stalling, so a busy scan can lose
+some. It reports how many it heard, and a scan says so when the two disagree
+instead of quietly showing fewer devices.
 
 **A refused command looks exactly like an empty room.** If the controller
 rejects the scan, no advertisements arrive — which reads as "nothing nearby".
