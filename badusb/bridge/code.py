@@ -29,6 +29,7 @@ import usb_cdc
 
 import adafruit_ble
 from adafruit_ble.advertising.standard import ProvideServicesAdvertisement
+from adafruit_ble.services.standard import BatteryService
 from adafruit_ble.services.standard.device_info import DeviceInfoService
 from adafruit_ble.services.standard.hid import HIDService, ReportIn, ReportOut
 
@@ -62,6 +63,13 @@ IDENTITIES = {
     },
 }
 IDENTITY_FILE = "/identity.txt"
+
+# The charge to report, as a percentage. There is no battery to read: the board
+# runs off the Pi's USB port. But a Bluetooth keyboard that reports no charge
+# at all is the odd one out - hosts show a battery for every other one - so a
+# plausible figure is part of looking like a keyboard rather than a gadget.
+# High, because a keyboard anyone is using has usually been charged recently.
+BATTERY_RANGE = (75, 100)
 
 # What to ask the host for, in milliseconds, once a link is up. Real keyboards
 # ask for something in this region; a host is free to refuse.
@@ -144,6 +152,22 @@ def say(line):
         pass
 
 
+def pick_battery_level():
+    """A charge to report, chosen per boot so two boards do not agree.
+
+    random is a built-in module in the usual CircuitPython builds, but not
+    something to take on trust in firmware that must not fail to start: a
+    board that will not boot types nothing at all. The fallback only has to
+    land in the range, not to be unpredictable.
+    """
+    low, high = BATTERY_RANGE
+    try:
+        import random
+        return random.randint(low, high)
+    except (ImportError, AttributeError):
+        return low + (time.monotonic_ns() // 1000) % (high - low + 1)
+
+
 def load_identity():
     """Return (key, fields) for the chosen identity, ZeroFlip's own by default.
 
@@ -167,6 +191,8 @@ identity, fields = load_identity()
 NAME = fields["name"]
 
 hid = HIDService()
+battery_level = pick_battery_level()
+BatteryService().level = battery_level
 # Everything but the name describes the product to the host once connected.
 # The defaults would otherwise name the chip and the CircuitPython build.
 DeviceInfoService(**{k: v for k, v in fields.items() if k != "name"})
@@ -426,10 +452,11 @@ while True:
                 except Exception as exc:
                     bonds.append("?%s" % exc)
             say("DIAG mode=%s id=%s linked=%s conns=%d adv=%s paired=%s "
-                "out=%s kbd=%s name=%s" % (
+                "out=%s kbd=%s batt=%d name=%s" % (
                     mode, identity, linked, len(ble.connections), on_air,
                     ",".join(bonds) if bonds else "-",
-                    leds_out is not None, keyboard is not None, NAME))
+                    leds_out is not None, keyboard is not None,
+                    battery_level, NAME))
         elif head == "H":
             # "Connected" does not say to what: any bonded phone or laptop in
             # range can take the slot. The host's own name settles it.

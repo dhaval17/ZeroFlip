@@ -343,6 +343,26 @@ This is the safe way to learn the interval. The obvious way, reading
 `connection_interval` on the connection, waits on the host with no timeout and
 hangs the bridge; see *Link speed*.
 
+## The battery it does not have
+
+Hosts show a charge for every Bluetooth keyboard, so one that reports none is
+the odd device out. The bridge publishes a Battery Service and reports a figure
+between 75% and 100%, picked afresh each time the firmware starts, and shows it
+as `batt=` on the `Bridge status` line.
+
+**The figure is invented.** The board runs off the Pi's USB port and there is no
+cell to read, so nothing here measures anything: it exists to look like a
+keyboard rather than a gadget. It does not fall as time passes, so a host left
+watching it will see the same charge until the board restarts.
+
+`random` is a built-in module in the usual CircuitPython builds, but the import
+is guarded anyway and falls back to deriving a figure from the clock. Firmware
+that will not start types nothing at all, and a battery display is not worth
+that risk.
+
+Adding the service changed the board's attribute table, so a host paired before
+this may keep showing the old set until it reconnects.
+
 ## A modifier goes first
 
 Spacing the reports out fixed every missing character but not one other fault:

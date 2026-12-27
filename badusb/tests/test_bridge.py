@@ -111,6 +111,7 @@ def run(commands, mode=1, radio=None, erased=None, identity=None):
     """Feed commands to the firmware; return (lines said, report, boot)."""
     port, report_in, boot = Port(commands), ReportIn(), []
     info = {}
+    battery = types.SimpleNamespace(level=None)
     erased = [] if erased is None else erased
 
     class HIDService:
@@ -129,7 +130,8 @@ def run(commands, mode=1, radio=None, erased=None, identity=None):
         "adafruit_ble.advertising": {},
         "adafruit_ble.advertising.standard": {
             "ProvideServicesAdvertisement": lambda s: types.SimpleNamespace()},
-        "adafruit_ble.services": {}, std: {},
+        "adafruit_ble.services": {},
+        std: {"BatteryService": lambda: battery},
         std + ".device_info": {"DeviceInfoService": lambda **k: info.update(k)},
         std + ".hid": {"HIDService": HIDService, "ReportIn": ReportIn,
                        "ReportOut": ReportOut},
@@ -155,6 +157,7 @@ def run(commands, mode=1, radio=None, erased=None, identity=None):
             except Stop:
                 pass
     radio.info = info
+    radio.battery = battery
     return port.out.decode().splitlines(), report_in.sent, boot
 
 
@@ -247,6 +250,26 @@ class FirmwareTests(unittest.TestCase):
         # connection, which is what frees the single host slot.
         self.assertEqual(len(radio.adverts), 1)
         self.assertIn("LINK up", said)
+
+    def test_it_reports_a_plausible_battery_charge(self):
+        # Every other Bluetooth keyboard shows one, so reporting none stands
+        # out. There is no battery to read, so the figure is invented.
+        radio = make_radio()
+        said, _, _ = run("D\n", radio=radio)
+        low, high = 75, 100
+        self.assertIsNotNone(radio.battery.level, "no battery service")
+        self.assertGreaterEqual(radio.battery.level, low)
+        self.assertLessEqual(radio.battery.level, high)
+        self.assertIn("batt=%d" % radio.battery.level, said[-1])
+
+    def test_the_charge_is_the_one_the_host_was_given(self):
+        # DIAG must not report a different figure from the characteristic, or
+        # it is no use for checking what the host is being told.
+        for _ in range(8):
+            radio = make_radio()
+            said, _, _ = run("D\n", radio=radio)
+            reported = int(said[-1].split("batt=")[1].split()[0])
+            self.assertEqual(reported, radio.battery.level)
 
     def test_pace_admits_when_a_burst_says_nothing(self):
         # On fake hardware every write returns at once, so nothing waited for
