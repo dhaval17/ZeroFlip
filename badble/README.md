@@ -278,6 +278,29 @@ with `--report-gap MS`, and set it to `0` to turn pacing off. 35 ms clears the
 because the granted interval cannot be read back safely there is no way to
 pick the figure automatically.
 
+## A modifier goes first
+
+Spacing the reports out fixed every missing character but not one other fault:
+a capital arriving in lowercase — `This` as `this`, `Pi` as `pi`. The key got
+through and the modifier did not, which can only happen where the two travel
+together, and a capital is exactly that: one report carrying both the shift and
+the letter.
+
+So over Bluetooth a modifier now goes out in a report of its own first, then the
+modifier and key together, then the release. That is what a keyboard under a
+human hand does — nobody presses shift and a letter in the same instant, so a
+host always sees the modifier settle before the key arrives. Sending both at
+once is perfectly legal, and the cable transport still does it, having never
+shown the fault.
+
+Measured before the change, over 15 paced runs: one capital in 135, about 0.7%,
+which is roughly one payload in fifteen typing something wrong. A single
+observation, so the 95% interval reaches 4%; tightening that would need some
+sixty runs, and the kind of fault said more than another decimal place would.
+
+It costs one extra report per shifted character — 0.35 s on `demo_hello`, which
+has ten of them, taking it from 8.4 s to 8.7 s.
+
 ## Troubleshooting
 
 | Symptom | Likely cause |
@@ -292,6 +315,7 @@ pick the figure automatically.
 | Text goes to the wrong device | Another paired device holds the bridge; `Bridge status` names it |
 | Letters repeat (`Heeeeello`) | Slow connection interval; check the report time in `check` — see *Link speed* |
 | Bridge stops answering, and `Restart the bridge` does not help | `Reset the board over USB` — see below |
+| A capital arrives in lowercase | The modifier was lost and the key kept; over Bluetooth it is sent first in its own report — see *A modifier goes first* |
 | Characters missing in runs of two or three | Reports crowding into one connection event — raise `--report-gap`; see *Spacing the reports out* |
 | Odd characters missing | Not explained, and not reproducible here. A Windows laptop dropped 2 of 92 characters on a fast link with no error at either end; the same payload over the same firmware lost nothing in five runs against a Linux host |
 | Letters come out inverted | Caps Lock at the target; the player reads the LED report and corrects it |

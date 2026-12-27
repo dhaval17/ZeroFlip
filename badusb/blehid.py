@@ -193,7 +193,18 @@ class BLEKeyboard:
 
     # -- the same surface as hid.HIDKeyboard --
     def tap(self, modifier=0, keys=()):
-        """Press the modifier + keys, then release everything."""
+        """Press the modifier + keys, then release everything.
+
+        A modifier goes out in a report of its own first, which is what a
+        keyboard under a human hand does: nobody presses shift and a letter in
+        the same instant, so a host always sees the modifier settle before the
+        key arrives. Sending both at once is legal and the cable transport has
+        always done it, but over Bluetooth a host was seen to take the key from
+        such a report and not the modifier, typing "This" as "this". Measured
+        at one capital in 135, about one payload in fifteen.
+        """
+        if modifier and keys:
+            self._send(build_report(modifier))
         self._send(build_report(modifier, keys))
         time.sleep(self.press_delay)
         self._send(build_report())

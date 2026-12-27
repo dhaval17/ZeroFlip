@@ -201,6 +201,69 @@ class PacingTests(unittest.TestCase):
         self.assertEqual(round(apart[1], 6), round(1.0 + 0.005, 6))
 
 
+class ModifierTests(unittest.TestCase):
+    """A modifier must settle in its own report before the key follows."""
+
+    SHIFT = 0x02
+    T = 0x17
+
+    def _reports(self, modifier, keys):
+        kbd = blehid.BLEKeyboard(report_gap=0)
+        kbd._serial = FakeSerial()
+        kbd.linked = True
+        kbd.tap(modifier, keys)
+        return [d.decode().strip() for d in kbd._serial.written
+                if d.startswith(b"R ")]
+
+    def test_a_shifted_key_presses_shift_first(self):
+        self.assertEqual(self._reports(self.SHIFT, [self.T]), [
+            "R 0200000000000000",       # shift alone
+            "R 0200170000000000",       # shift and the key
+            "R 0000000000000000",       # everything up
+        ])
+
+    def test_an_unshifted_key_is_left_alone(self):
+        # No modifier, nothing to settle, so no extra report to pay for.
+        self.assertEqual(self._reports(0, [self.T]), [
+            "R 0000170000000000",
+            "R 0000000000000000",
+        ])
+
+    def test_a_modifier_on_its_own_is_not_sent_twice(self):
+        self.assertEqual(self._reports(self.SHIFT, []), [
+            "R 0200000000000000",
+            "R 0000000000000000",
+        ])
+
+    def test_the_extra_report_is_spaced_like_the_rest(self):
+        # It is useless if it shares a connection event with the key.
+        kbd = blehid.BLEKeyboard(report_gap=0.035)
+        kbd._serial = FakeSerial()
+        kbd.linked = True
+        clock = Clock()
+        kbd._serial.clock = clock
+        with mock.patch.object(blehid, "time", clock):
+            kbd.tap(self.SHIFT, [self.T])
+        sent = [t for data, t in zip(kbd._serial.written, kbd._serial.times)
+                if data.startswith(b"R ")]
+        self.assertEqual(len(sent), 3)
+        apart = [b - a for a, b in zip(sent, sent[1:])]
+        self.assertTrue(all(d + 1e-6 >= 0.035 for d in apart), apart)
+
+
+class CableIsUnchangedTests(unittest.TestCase):
+    """The cable never had this problem, and must not pay for the fix."""
+
+    def test_usb_still_sends_two_reports_a_key(self):
+        # One for the press, one for the release, and no modifier report.
+        source = inspect.getsource(hid.HIDKeyboard.tap)
+        self.assertEqual(source.count("os.write"), 2, source)
+
+    def test_usb_keyboard_takes_no_report_gap(self):
+        self.assertNotIn("report_gap",
+                         inspect.signature(hid.HIDKeyboard.__init__).parameters)
+
+
 class SendTests(unittest.TestCase):
     """A rejected report must not pass for a keystroke."""
 
