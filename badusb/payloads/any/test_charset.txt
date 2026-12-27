@@ -1,0 +1,34 @@
+REM NAME: Character set
+REM DESCRIPTION: Types every printable key in both shift states, for checking a transport
+REM ZeroFlip test payload, for USB and Bluetooth alike: every printable key of
+REM the US layout, grouped one kind per line so a wrong or missing character is
+REM easy to place. 94 printable keys plus space, and every key that has two
+REM shift states is typed in both.
+REM
+REM Why it is worth having: the demo payloads are prose, so they lean on a
+REM handful of letters and only a few capitals. Faults found over Bluetooth
+REM landed on capitals far more often than their share of the text, and once
+REM arrived as a capital with the shift lost and the letter kept - a fault
+REM prose can hide for twenty runs. This types each key the same number of
+REM times, so one run says as much as many runs of a greeting.
+REM
+REM Harmless: it types wherever the cursor already is. Open an empty text
+REM editor on the target, play it, and compare what arrives with the STRING
+REM lines below.
+DEFAULT_DELAY 20
+STRING abcdefghijklmnopqrstuvwxyz
+ENTER
+STRING ABCDEFGHIJKLMNOPQRSTUVWXYZ
+ENTER
+STRING 0123456789
+ENTER
+STRING `-=[]\;',./
+ENTER
+STRING ~_+{}|:"<>?
+ENTER
+STRING !@#$%^&*()
+ENTER
+REM Words, because a character immediately after a space is where losses
+REM clustered: of the first fifteen seen over Bluetooth, every one fell there.
+STRING the quick brown fox jumps over a lazy dog
+ENTER

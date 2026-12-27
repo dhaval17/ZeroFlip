@@ -40,7 +40,7 @@ captures/
 # ZeroFlip are tracked, so a payload made with the builder is never committed
 # by accident, and nobody else's device gets yours. The demos are listed by
 # name because a payload you call "Demo ..." is also saved as demo_*.txt; a new
-# demo needs a line here.
+# demo needs a line here, and so does a test payload that ships.
 badusb/payloads/**/*.txt
 !badusb/payloads/any/demo_hello.txt
 !badusb/payloads/any/demo_select_all_copy.txt
@@ -48,6 +48,7 @@ badusb/payloads/**/*.txt
 !badusb/payloads/linux/demo_ctrl_alt_t.txt
 !badusb/payloads/macos/demo_textedit_hello.txt
 !badusb/payloads/windows/demo_notepad_hello.txt
+!badusb/payloads/any/test_charset.txt
 
 # IR remotes you capture stay on your device: any .ir file wherever it is saved,
 # and anything at all in remotes/. Only the demo ships.
