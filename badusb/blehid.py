@@ -48,6 +48,20 @@ PING_INTERVAL = 1.0
 #: How long the bridge may take to confirm a key press before it is given up on.
 SYNC_TIMEOUT = 3.0
 
+#: Seconds to hold between one report reaching the radio and the next.
+#:
+#: Windows discarded reports that arrived inside the same connection event. A
+#: press and its release 5 ms apart, on a link negotiated to 30 ms, rode in one
+#: event, and whole runs of characters went missing - 15 of 450 across five
+#: runs, in bursts averaging two characters, capitals worst of all. One arrived
+#: with the shift lost and the letter kept ("Pi" as "pi"), which is a report
+#: read for its key but not its modifier. Linux took the same traffic over the
+#: same firmware without losing a character, so this is the host, not the radio.
+#:
+#: A little over the 30 ms that Windows granted here. Hosts that negotiate a
+#: slower interval need more: raise it with --report-gap.
+DEFAULT_REPORT_GAP = 0.035
+
 
 class BLEError(TransportError):
     """The bridge is missing, silent, or not paired with anything."""
@@ -99,10 +113,12 @@ class BLEKeyboard:
     """
 
     def __init__(self, port=DEFAULT_PORT, baudrate=BAUDRATE, press_delay=0.005,
-                 connect_timeout=10.0):
+                 connect_timeout=10.0, report_gap=DEFAULT_REPORT_GAP):
         self.port = port
         self.baudrate = baudrate
         self.press_delay = press_delay
+        self.report_gap = report_gap
+        self._last_report = 0.0
         self.connect_timeout = connect_timeout
         self._serial = None
         self._leds = None
@@ -202,9 +218,24 @@ class BLEKeyboard:
         return leds
 
     # -- plumbing --
+    def _pace(self):
+        """Hold off until this report can have a connection event to itself.
+
+        See DEFAULT_REPORT_GAP: reports crowded into one event were dropped by
+        the host, silently and in runs.
+        """
+        if not self.report_gap:
+            return
+        due = self._last_report + self.report_gap
+        remaining = due - time.monotonic()
+        if remaining > 0:
+            time.sleep(remaining)
+
     def _send(self, report):
         if self._serial is None:
             raise BLEError("the bridge is not open")
+        self._pace()
+        self._last_report = time.monotonic()
         self._serial.write(encode_report(report).encode())
         self._serial.flush()
         self._drain()

@@ -253,6 +253,31 @@ unplugging it. Unlike a soft reboot it also re-runs `boot.py`, so the data
 serial is rebuilt from scratch. It was needed twice during development, both
 times after hammering the bridge with far more traffic than a payload makes.
 
+## Spacing the reports out
+
+A fast link is not enough on its own. The player holds **35 ms between
+reports**, so each one gets a connection event to itself, because a host was
+seen to discard reports that arrived inside the same event.
+
+The evidence, from five runs of `demo_hello` into a Windows laptop with the
+reports 5 ms apart on a link negotiated to 30 ms:
+
+- 15 of 450 characters lost, 3.3%, with the player reporting success every time
+  and no error at either end.
+- Lost in 7 bursts averaging 2.1 characters, not as isolated drops — ` from`
+  went in one piece.
+- Capitals took 27% of the losses while being 10% of the text, and one arrived
+  with the shift lost and the letter kept, `Pi` as `pi`. A capital is a single
+  report carrying both the modifier and the key, so it has more to lose.
+- The same payload, firmware and player lost nothing in five runs against a
+  Linux host, which processes every notification in an event.
+
+The cost is speed: 8.4 seconds for 92 characters against 4.2 unpaced. Tune it
+with `--report-gap MS`, and set it to `0` to turn pacing off. 35 ms clears the
+30 ms this laptop negotiated; a host on a slower interval needs more, and
+because the granted interval cannot be read back safely there is no way to
+pick the figure automatically.
+
 ## Troubleshooting
 
 | Symptom | Likely cause |
@@ -267,6 +292,7 @@ times after hammering the bridge with far more traffic than a payload makes.
 | Text goes to the wrong device | Another paired device holds the bridge; `Bridge status` names it |
 | Letters repeat (`Heeeeello`) | Slow connection interval; check the report time in `check` — see *Link speed* |
 | Bridge stops answering, and `Restart the bridge` does not help | `Reset the board over USB` — see below |
+| Characters missing in runs of two or three | Reports crowding into one connection event — raise `--report-gap`; see *Spacing the reports out* |
 | Odd characters missing | Not explained, and not reproducible here. A Windows laptop dropped 2 of 92 characters on a fast link with no error at either end; the same payload over the same firmware lost nothing in five runs against a Linux host |
 | Letters come out inverted | Caps Lock at the target; the player reads the LED report and corrects it |
 | Wrong symbols | Target OS or keymap mismatch — the host's layout must be US |

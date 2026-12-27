@@ -33,6 +33,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import blehid  # noqa: E402
 import presets  # noqa: E402
 import sendlog  # noqa: E402
 from duckyscript import compile_script, DuckyError  # noqa: E402
@@ -181,6 +182,11 @@ def main(argv=None):
                    help="milliseconds between typed characters; raise this for "
                         "targets that drop fast keystrokes, such as VMs, remote "
                         "desktops and BIOS screens (default: 0)")
+    p.add_argument("--report-gap", type=float, default=None, metavar="MS",
+                   help="Bluetooth only: hold this long between reports so the "
+                        "host gets each in its own connection event "
+                        "(default %d; raise it if characters go missing)"
+                        % round(blehid.DEFAULT_REPORT_GAP * 1000))
     p.add_argument("--wait", type=float, default=10.0, metavar="SECONDS",
                    help="how long to wait for the host to configure the keyboard "
                         "before giving up (default: 10; 0 to skip the check)")
@@ -266,7 +272,9 @@ def main(argv=None):
     try:
         keyboard = transport.open_keyboard(
             args.transport, device=args.device, bridge=args.bridge,
-            wait=args.wait)
+            wait=args.wait,
+            report_gap=(None if args.report_gap is None
+                        else args.report_gap / 1000.0))
     except transport.TransportError as exc:
         raise SystemExit(str(exc))
 

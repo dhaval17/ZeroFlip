@@ -38,13 +38,17 @@ class TransportError(Exception):
 
 
 def open_keyboard(transport, device="/dev/hidg0", bridge=None, wait=10.0,
-                  press_delay=0.005):
+                  press_delay=0.005, report_gap=None):
     """Return a keyboard for `transport`, ready to be used as a context manager.
 
     Nothing is opened yet: the returned object connects on `__enter__`, exactly
     as the USB transport always has. Raises TransportError if the hardware this
     transport needs plainly is not there, so the caller can report that rather
     than failing part-way through a payload.
+
+    `report_gap` only means anything over Bluetooth, where reports have to be
+    spaced out for the host to keep all of them; None takes the default. A
+    cable needs no such spacing, so the USB transport does not take it.
     """
     if transport == USB:
         from hid import HIDKeyboard
@@ -68,8 +72,9 @@ def open_keyboard(transport, device="/dev/hidg0", bridge=None, wait=10.0,
                 "If the board is plugged in but the port is missing, the Pi's USB "
                 "port may still be in gadget mode - BadBLE > Enable USB host mode."
                 % port)
+        gap = (blehid.DEFAULT_REPORT_GAP if report_gap is None else report_gap)
         return blehid.BLEKeyboard(port=port, press_delay=press_delay,
-                                  connect_timeout=wait)
+                                  connect_timeout=wait, report_gap=gap)
 
     raise TransportError(
         "unknown transport %r (choose from: %s)" % (transport, ", ".join(CHOICES)))

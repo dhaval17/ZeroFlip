@@ -99,8 +99,11 @@ class FakeSerial:
 
     answers = True          # whether pings are answered, as the bridge does
 
+    clock = None            # set by the pacing tests to timestamp writes
+
     def __init__(self, replies=()):
         self.written = []
+        self.times = []
         self._pending = list(replies)
 
     # -- the bits BLEKeyboard uses --
@@ -110,6 +113,7 @@ class FakeSerial:
 
     def write(self, data):
         self.written.append(data)
+        self.times.append(self.clock.now if self.clock else 0.0)
         if data == b"P\n" and self.answers:
             self._pending.append("READY")
         return len(data)
@@ -124,6 +128,77 @@ class FakeSerial:
 
     def close(self):
         pass
+
+
+class Clock:
+    """A fake clock, so pacing is asserted without the tests waiting for it."""
+
+    def __init__(self, now=1000.0):
+        self.now = now
+        self.slept = []
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.slept.append(seconds)
+        self.now += max(0.0, seconds)
+
+
+class PacingTests(unittest.TestCase):
+    """Reports crowded into one connection event were dropped by the host.
+
+    Five runs on a Windows laptop lost 15 of 450 characters, in bursts, with
+    no error at either end. Spacing them is the whole defence, so it is worth
+    pinning down.
+    """
+
+    def _type(self, gap, taps=3, jump=0.0):
+        kbd = blehid.BLEKeyboard(report_gap=gap)
+        kbd._serial = FakeSerial()
+        kbd.linked = True
+        clock = Clock()
+        kbd._serial.clock = clock
+        with mock.patch.object(blehid, "time", clock):
+            for _ in range(taps):
+                kbd.tap(0, [0x04])
+                clock.now += jump          # as if the caller took its time
+        sent = [t for data, t in zip(kbd._serial.written, kbd._serial.times)
+                if data.startswith(b"R ")]
+        return sent, clock
+
+    # Accumulated floating-point error, not a real shortfall.
+    SLACK = 1e-6
+
+    def _assert_spaced(self, sent, gap):
+        apart = [b - a for a, b in zip(sent, sent[1:])]
+        self.assertTrue(all(d + self.SLACK >= gap for d in apart), apart)
+        return apart
+
+    def test_reports_get_a_connection_event_each(self):
+        sent, _ = self._type(blehid.DEFAULT_REPORT_GAP)
+        self.assertEqual(len(sent), 6)      # a press and a release per tap
+        self._assert_spaced(sent, blehid.DEFAULT_REPORT_GAP)
+
+    def test_the_gap_is_what_was_asked_for(self):
+        sent, _ = self._type(0.1)
+        self._assert_spaced(sent, 0.1)
+
+    def test_zero_turns_pacing_off(self):
+        # A cable needs no spacing, and neither does a host that tolerates it.
+        # What is left is press_delay, which tap has always slept either side.
+        sent, clock = self._type(0, taps=2)
+        self.assertEqual([round(b - a, 6) for a, b in zip(sent, sent[1:])],
+                         [0.005, 0.005, 0.005])
+        self.assertNotIn(blehid.DEFAULT_REPORT_GAP, clock.slept)
+
+    def test_a_slow_caller_is_not_held_up_twice(self):
+        # Time already spent counts towards the gap; pacing must not add to it.
+        sent, _ = self._type(blehid.DEFAULT_REPORT_GAP, taps=3, jump=1.0)
+        apart = self._assert_spaced(sent, blehid.DEFAULT_REPORT_GAP)
+        # The second report of a tap still waits; the first after a long pause
+        # does not, so the whole tap costs the gap once, not twice.
+        self.assertEqual(round(apart[1], 6), round(1.0 + 0.005, 6))
 
 
 class SendTests(unittest.TestCase):
