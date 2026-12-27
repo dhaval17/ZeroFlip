@@ -74,6 +74,13 @@ GAP_SAFETY = 2.0
 #: Never go below this, however fast the link measures.
 MIN_REPORT_GAP = 0.015
 
+#: Re-measure the link after this many reports, when the gap came from a
+#: measurement. The interval drifts while a payload is playing - it was seen
+#: to go from 9 ms to 58 ms over one session - so a long payload can start on
+#: a gap that is no longer long enough by the time it finishes. Set high
+#: enough that an ordinary payload measures once and pays nothing extra.
+REMEASURE_AFTER = 400
+
 #: How long to wait for the bridge's PACE line. The burst is 60 reports, so on
 #: a slow link it is not quick.
 PACE_TIMEOUT = 25.0
@@ -149,6 +156,8 @@ class BLEKeyboard:
         self.press_delay = press_delay
         self.report_gap = report_gap
         self.measured_interval_ms = None
+        self._measured_the_gap = False
+        self._since_measured = 0
         self._last_report = 0.0
         self.connect_timeout = connect_timeout
         self._serial = None
@@ -171,6 +180,7 @@ class BLEKeyboard:
         self._wait_for_link()
         if self.report_gap is None:
             self.report_gap = self._gap_from_the_link()
+            self._measured_the_gap = True
         return self
 
     def __exit__(self, *exc):
@@ -293,6 +303,20 @@ class BLEKeyboard:
                        MIN_REPORT_GAP)
         return DEFAULT_REPORT_GAP
 
+    def _remeasure_if_due(self):
+        """Take the interval again part-way through a long payload.
+
+        Only when the gap came from a measurement: a gap the caller chose is
+        theirs to keep.
+        """
+        if not self._measured_the_gap:
+            return
+        self._since_measured += 1
+        if self._since_measured < REMEASURE_AFTER:
+            return
+        self._since_measured = 0
+        self.report_gap = self._gap_from_the_link()
+
     def _pace(self):
         """Hold off until this report can have a connection event to itself.
 
@@ -309,6 +333,7 @@ class BLEKeyboard:
     def _send(self, report):
         if self._serial is None:
             raise BLEError("the bridge is not open")
+        self._remeasure_if_due()
         self._pace()
         self._last_report = time.monotonic()
         self._serial.write(encode_report(report).encode())

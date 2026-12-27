@@ -310,7 +310,7 @@ PACE med_us=305 max_us=9674 wait_us=9094 waits=4 of 60
       - the link looks like about 9 ms between connection events
 ```
 
-It times each report in a burst of 60 all-zero reports — nothing is typed.
+It times each report in a burst of 180 all-zero reports — nothing is typed.
 Several notifications fit into one connection event, so most writes return in a
 few hundred microseconds and the occasional one waits for the next event.
 **Those waits are the interval**, and they are reported separately for a reason:
@@ -319,6 +319,25 @@ about 0.3 ms a report, and `check` has reported `report_us` as low as 1.2 ms on
 the same link. Reading `report_us` as the interval is a mistake — an earlier
 version of these notes made it, and put the figure at 30 ms when it was nearer
 10.
+
+A burst only measures the interval if something in it actually waited, so the
+measurement refuses to guess:
+
+```
+PACE med_us=183 max_us=335 waits=0 of 180 inconclusive
+```
+
+Nothing waited for a connection event there, so the burst says nothing about
+the interval, and the player falls back to its default gap rather than trusting
+a figure made of noise. Earlier versions of this did invent one — 0.18 ms once,
+and 3.4 ms another time, which is below anything BLE can do. A wait is now only
+counted if it is both four times the typical write **and** at least 7 ms, since
+the shortest interval BLE permits is 7.5 ms. An inconclusive burst often means
+the host is not listening at all: an unsubscribed report is dropped instantly,
+so nothing ever queues.
+
+The interval is taken again part-way through a long payload, because it drifts
+while one is playing. An ordinary payload measures once and pays nothing extra.
 
 This is the safe way to learn the interval. The obvious way, reading
 `connection_interval` on the connection, waits on the host with no timeout and
@@ -360,6 +379,7 @@ has ten of them, taking it from 8.4 s to 8.7 s.
 | Connected, but nothing types | `Bridge status` names the host and says whether it is subscribed; see *Connected is not listening* |
 | Text goes to the wrong device | Another paired device holds the bridge; `Bridge status` names it |
 | Letters repeat (`Heeeeello`) | Slow connection interval; check the report time in `check` — see *Link speed* |
+| Nothing can find the board, and `Bridge status` shows a host connected | A link that went away without saying so. The bridge keys this on the connection list rather than on `connected`, which have been seen to disagree; if `conns=0` with `adv=False`, the firmware predates that fix |
 | Bridge stops answering, and `Restart the bridge` does not help | `Reset the board over USB` — see below |
 | A capital arrives in lowercase | The modifier was lost and the key kept; over Bluetooth it is sent first in its own report — see *A modifier goes first* |
 | Characters missing in runs of two or three | Reports crowding into one connection event — raise `--report-gap`; see *Spacing the reports out* |

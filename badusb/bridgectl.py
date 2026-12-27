@@ -264,7 +264,13 @@ def cmd_interval(args):
     print(reply[0])
     fields = blehid.parse_pace(reply[0])
     if fields is None:
-        print("      - nothing connected, so there is no link to measure")
+        if "not connected" in reply[0]:
+            print("      - nothing connected, so there is no link to measure")
+        else:
+            print("      - inconclusive: no write in the burst waited for a")
+            print("        connection event, so the burst says nothing about")
+            print("        the interval. The player falls back to its default")
+            print("        gap rather than trusting a figure made of noise.")
         return 1
     print("      - the link looks like about %.0f ms between connection events"
           % fields["wait_ms"])

@@ -100,9 +100,11 @@ class Connection:
 def make_radio(conn=None):
     """A fake BLERadio with one paired host connected."""
     conn = conn or Connection()
-    return types.SimpleNamespace(connected=True, connections=[conn],
-                                 advertising=False,
-                                 start_advertising=lambda a: None)
+    adverts = []
+    radio = types.SimpleNamespace(connected=True, connections=[conn],
+                                  advertising=False, adverts=adverts,
+                                  start_advertising=adverts.append)
+    return radio
 
 
 def run(commands, mode=1, radio=None, erased=None, identity=None):
@@ -224,19 +226,41 @@ class FirmwareTests(unittest.TestCase):
         # All-zero reports only: measuring must never press a key.
         self.assertEqual(set(report + boot), {bytes(8)})
 
-    def test_pace_is_always_readable_by_the_host(self):
-        # On fake hardware every write returns inside a microsecond, so there
-        # may be no slow write to pick out. That must not divide by zero, and
-        # the line must still parse: it is what sets the typing speed.
+    def test_an_empty_connection_list_still_advertises(self):
+        # ble.connected has been seen True with no connections at all. Taking
+        # that as connected stopped the bridge advertising, and nothing could
+        # reach it again. Whatever connected says, no connections means
+        # advertise.
+        radio = make_radio()
+        radio.connections = []
+        said, _, _ = run("P\n", radio=radio)
+        # One advert at startup, and the loop starts it again because nothing
+        # is connected.
+        self.assertGreater(len(radio.adverts), 1, "the bridge went silent")
+        self.assertNotIn("LINK up", said)
+        self.assertIn("LINK down", said)      # the ping is answered honestly
+
+    def test_a_real_connection_stops_the_advertising(self):
+        radio = make_radio()
+        said, _, _ = run("P\n", radio=radio)
+        # Only the one at startup: the loop must not advertise over a live
+        # connection, which is what frees the single host slot.
+        self.assertEqual(len(radio.adverts), 1)
+        self.assertIn("LINK up", said)
+
+    def test_pace_admits_when_a_burst_says_nothing(self):
+        # On fake hardware every write returns at once, so nothing waited for
+        # a connection event. Reporting the noise as an interval once gave
+        # 0.18ms, which would pace nothing at all; it must say so instead, and
+        # parse as "no answer" so the player falls back.
         said, _, _ = run("I\n")
         self.assertNotIn("ERR", " ".join(said))
-        fields = blehid.parse_pace(said[-1])
-        self.assertIsNotNone(fields, said[-1])
-        self.assertGreaterEqual(fields["wait_ms"], 0.0)
+        self.assertIn("inconclusive", said[-1])
+        self.assertIsNone(blehid.parse_pace(said[-1]))
 
     def test_pace_says_so_when_there_is_no_link(self):
         radio = make_radio()
-        radio.connected = False
+        radio.connections = []
         said, report, _ = run("I\n", radio=radio)
         self.assertIn("PACE not connected", said)
         self.assertEqual(report, [])

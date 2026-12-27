@@ -279,6 +279,23 @@ def deliver(report):
 
 PROBE_WRITES = 60
 
+# Writes used to estimate the connection interval. More than the subscription
+# probe needs, because only the occasional write waits for an event and the
+# estimate is the median of those: a 60-write burst has been seen to yield a
+# single wait, which is one sample to rest a typing speed on. Costs almost
+# nothing, since the extra writes fill slots in events that happen anyway.
+PACE_WRITES = 180
+
+# A write that waited for a connection event is far slower than one that found
+# a free slot, and cannot be quicker than the shortest interval BLE permits,
+# 7.5ms; 7ms here leaves room for timing jitter. Both tests are needed.
+# Without the floor a burst in which nothing waited reports its own noise as
+# the interval - measured once at 0.18ms, which would pace nothing, and once
+# at 3.4ms, which is below anything BLE can do. Without enough samples the
+# answer rests on a single write.
+MIN_WAIT_US = 7000
+MIN_WAITS = 3
+
 
 def time_writes(write):
     """Average microseconds per all-zero report ("no keys held")."""
@@ -304,20 +321,22 @@ def measure_pace():
     """
     idle = bytes(REPORT_LEN)
     taken = []
-    for _ in range(PROBE_WRITES):
+    for _ in range(PACE_WRITES):
         before = time.monotonic_ns()
         keyboard.send_report(idle)
         taken.append((time.monotonic_ns() - before) // 1000)
     ranked = sorted(taken)
+    median = ranked[len(ranked) // 2]
     slowest = ranked[-1]
-    # The writes that waited for an event, rather than finding a free slot.
-    # Every write can come back inside a microsecond, leaving nothing to pick
-    # from, so the slowest stands in rather than this dividing by zero.
-    waits = sorted(t for t in taken if t * 2 > slowest and t > 0)
-    if not waits:
-        return ranked[len(ranked) // 2], slowest, slowest, 0
-    return (ranked[len(ranked) // 2], slowest,
-            waits[len(waits) // 2], len(waits))
+    floor = median * 4
+    if floor < MIN_WAIT_US:
+        floor = MIN_WAIT_US
+    waits = sorted(t for t in taken if t > floor)
+    if len(waits) < MIN_WAITS:
+        # Nothing here waited for an event, so this burst says nothing about
+        # the interval. Better to admit that than to invent a figure.
+        return median, slowest, None, len(waits)
+    return median, slowest, waits[len(waits) // 2], len(waits)
 
 
 def write_boot(report):
@@ -343,8 +362,14 @@ def read_remote(connection, service, characteristic):
 while True:
   try:
     # --- connection state, reported as it changes ---
-    if ble.connected != linked:
-        linked = ble.connected
+    # Keyed on the connection list, not ble.connected. The two have been seen
+    # to disagree - connected True with the list empty - and believing
+    # "connected" then stopped the bridge advertising, so nothing could reach
+    # it again and only a restart brought it back. Everything else in this
+    # loop works off the list, so if it is empty there is nothing to type to.
+    now_linked = bool(ble.connections)
+    if now_linked != linked:
+        linked = now_linked
         say("LINK up" if linked else "LINK down")
         if linked:
             ask_for_a_fast_link()
@@ -359,7 +384,7 @@ while True:
     # Advertise whenever nothing is connected, rather than only just after a
     # disconnect: a start_advertising() that failed once would otherwise leave
     # the bridge silent and unreachable for good.
-    if linked:
+    if ble.connections:
         on_air = False
     else:
         advertise()
@@ -431,8 +456,12 @@ while True:
                 say("PACE not connected")
             else:
                 median, slowest, wait, count = measure_pace()
-                say("PACE med_us=%d max_us=%d wait_us=%d waits=%d of %d" % (
-                    median, slowest, wait, count, PROBE_WRITES))
+                if wait is None:
+                    say("PACE med_us=%d max_us=%d waits=%d of %d inconclusive"
+                        % (median, slowest, count, PACE_WRITES))
+                else:
+                    say("PACE med_us=%d max_us=%d wait_us=%d waits=%d of %d" % (
+                        median, slowest, wait, count, PACE_WRITES))
         elif head == "S":
             # Ask the central to bond. Normally the host starts this when it
             # first reads an HID service, but a connection that came up

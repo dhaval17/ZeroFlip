@@ -176,6 +176,11 @@ class MeasuredGapTests(unittest.TestCase):
             "PACE med_us=10 max_us=900 wait_us=900 waits=3 of 60")
         self.assertEqual(gap, blehid.MIN_REPORT_GAP)
 
+    def test_an_inconclusive_burst_falls_back(self):
+        gap, _ = self._gap_for(
+            "PACE med_us=183 max_us=305 waits=0 of 180 inconclusive")
+        self.assertEqual(gap, blehid.DEFAULT_REPORT_GAP)
+
     def test_no_link_falls_back_rather_than_failing(self):
         # Better a payload typed on a guessed gap than no payload at all.
         gap, _ = self._gap_for("PACE not connected")
@@ -197,6 +202,54 @@ class MeasuredGapTests(unittest.TestCase):
         self.assertIsNone(blehid.BLEKeyboard().report_gap)
         self.assertEqual(blehid.BLEKeyboard(report_gap=0).report_gap, 0)
         self.assertEqual(blehid.BLEKeyboard(report_gap=0.2).report_gap, 0.2)
+
+
+class RemeasureTests(unittest.TestCase):
+    """A long payload must not finish on a gap the link has outgrown."""
+
+    FAST = "PACE med_us=300 max_us=9000 wait_us=9000 waits=12 of 180"
+    SLOW = "PACE med_us=400 max_us=58000 wait_us=58000 waits=4 of 180"
+
+    def _keyboard(self, gap=None):
+        kbd = blehid.BLEKeyboard(report_gap=gap)
+        kbd._serial = FakeSerial()
+        kbd._serial.pace = self.FAST
+        kbd.linked = True
+        if gap is None:
+            kbd.report_gap = kbd._gap_from_the_link()
+            kbd._measured_the_gap = True
+        return kbd
+
+    def test_the_gap_is_taken_again_part_way_through(self):
+        kbd = self._keyboard()
+        self.assertAlmostEqual(kbd.report_gap, 0.009 * blehid.GAP_SAFETY)
+        kbd._serial.pace = self.SLOW           # the link slows mid-payload
+        with mock.patch.object(blehid, "REMEASURE_AFTER", 3):
+            for _ in range(3):
+                kbd._remeasure_if_due()
+        self.assertAlmostEqual(kbd.report_gap, 0.058 * blehid.GAP_SAFETY)
+
+    def test_it_waits_for_the_count_rather_than_measuring_every_report(self):
+        kbd = self._keyboard()
+        kbd._serial.pace = self.SLOW
+        with mock.patch.object(blehid, "REMEASURE_AFTER", 400):
+            for _ in range(50):
+                kbd._remeasure_if_due()
+        self.assertAlmostEqual(kbd.report_gap, 0.009 * blehid.GAP_SAFETY)
+
+    def test_a_gap_the_caller_chose_is_never_overridden(self):
+        kbd = self._keyboard(gap=0.2)
+        kbd._serial.pace = self.SLOW
+        with mock.patch.object(blehid, "REMEASURE_AFTER", 1):
+            for _ in range(5):
+                kbd._remeasure_if_due()
+        self.assertEqual(kbd.report_gap, 0.2)
+
+    def test_pacing_off_stays_off(self):
+        kbd = self._keyboard(gap=0)
+        with mock.patch.object(blehid, "REMEASURE_AFTER", 1):
+            kbd._remeasure_if_due()
+        self.assertEqual(kbd.report_gap, 0)
 
 
 class PacingTests(unittest.TestCase):
