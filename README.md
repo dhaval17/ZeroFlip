@@ -28,23 +28,46 @@ does the same job over Bluetooth, through a bridge board.
 
 ## Feature map
 
+### Achieved
+
+Modules that ship and appear in the menu.
+
+| Flipper Zero feature | ZeroFlip hardware | Linux / software route |
+| --- | --- | --- |
+| BadUSB (keystroke injection) | Micro-USB data port in gadget mode | `dwc2` + `libcomposite` HID gadget |
+| BadBLE (keystroke injection over Bluetooth) | nRF52840 board (nice!nano) on the USB port in host mode | CircuitPython bridge + `adafruit_ble` HID |
+| Infrared send and receive | IR receiver (TSOP38238) and IR LED with transistor driver | `gpio-ir` / `gpio-ir-tx` overlays, `ir-ctl` |
+
+Two caveats worth knowing before counting on any of it:
+
+- **Infrared is written but has never met its hardware.** Nothing is soldered
+  yet, so the overlays stay out of the boot config and no `/dev/lirc*` exists.
+  The module is there; it has not been exercised against a real remote.
+- **BadUSB and BadBLE cannot both be live.** The Pi has one usable USB port and
+  its direction is a boot-time setting, so switching between them costs a
+  reboot. Each module's menu offers the switch.
+
+### What's left to do
+
 | Flipper Zero feature | ZeroFlip hardware | Linux / software route |
 | --- | --- | --- |
 | Sub-GHz radio (300–928 MHz) | CC1101 module on SPI | spidev, custom driver |
 | 125 kHz RFID (EM4100, HID Prox) | 125 kHz reader module (e.g. RDM6300 on UART), T5577 writer for cloning | pyserial / custom driver |
 | NFC (13.56 MHz, ISO 14443 A/B, MIFARE, NTAG) | PN532 on I2C or SPI | libnfc |
-| Infrared send and receive | IR receiver (TSOP38238) and IR LED with transistor driver | `gpio-ir` / `gpio-ir-tx` overlays, `ir-ctl` |
 | iButton (1-Wire) | 1-Wire contact pads on a GPIO pin | `w1-gpio` overlay |
 | GPIO, UART, SPI, I2C tools | Pi 40-pin header | libgpiod, spidev, i2c-dev |
-| BadUSB (keystroke injection) | Micro-USB data port in gadget mode | `dwc2` + `libcomposite` HID gadget |
-| BadBLE (keystroke injection over Bluetooth) | nRF52840 board (nice!nano) on the USB port in host mode | CircuitPython bridge + `adafruit_ble` HID |
 | U2F / FIDO security key | Micro-USB data port in gadget mode | HID gadget with a FIDO stack |
 | Bluetooth LE | Onboard radio | BlueZ |
 | Wi-Fi (an add-on board on the Flipper) | Onboard 2.4 GHz radio | iw, wpa_supplicant |
 | 128×64 screen with D-pad and back button | 1.3" SH1106 OLED HAT with joystick and keys | luma.oled, gpiod |
 | Battery | LiPo with a charger/UPS board (e.g. PiSugar) | — |
 
-The parts each module is built from are listed in [Tools.md](Tools.md).
+Until the screen is fitted the menu runs over SSH or a console, which is how
+everything above has been driven so far.
+
+The parts each shipped module is built from are listed in
+[Tools.md](Tools.md); the research and parts for the rest are in
+[TODO.md](TODO.md).
 
 ## Goals
 
@@ -57,6 +80,10 @@ The parts each module is built from are listed in [Tools.md](Tools.md).
 ## Roadmap
 
 Researched plans and parts for the next modules are in [TODO.md](TODO.md).
+
+The order has not held in practice: steps 2 and 3 shipped while step 1's
+screen is still outstanding, which is why the menu runs over SSH. The feature
+map above is what actually exists; this is the intended sequence, not progress.
 
 1. Base: OS image, display and buttons, menu framework, settings.
 2. Infrared: learn, save and replay remotes.

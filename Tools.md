@@ -7,8 +7,8 @@ Listing a part is not a claim that it is fitted: most modules are optional
 add-ons, so a given device will only ever have some of this attached. Where it
 matters, the module's own section says what is wired up and what is not.
 
-Only shipped modules are listed. A module's parts are added here when it is
-implemented, not when it is planned; [TODO.md](TODO.md) holds the parts and
+Only shipped modules are listed, and they are in menu order. A module's parts
+are added here when it is implemented, not when it is planned; [TODO.md](TODO.md) holds the parts and
 research for what is still to come.
 
 ## The board
@@ -58,6 +58,40 @@ The cable is the catch. Plenty of micro-USB leads are charge-only, with the data
 pins absent, and one of those looks identical and fails silently: the gadget
 comes up on the Pi and the target never sees a keyboard. If a payload does
 nothing, suspect the cable before the payload.
+
+## BadBLE
+
+| Part | Role |
+| --- | --- |
+| nice!nano v1.0 (nRF52840) | The Bluetooth radio: runs the bridge firmware and speaks BLE HID to the target |
+| Micro-USB OTG adapter | Puts the Pi's **USB** port in host mode so it can drive the board |
+| USB-C **data** cable | Pi to board, through the adapter |
+
+![A nice!nano v1.0 photographed front and back: the nRF52840 module, a USB-C
+socket on the top edge, pin numbers silkscreened down both edges, and SWD, SWC
+and SWO pads on the back](docs/images/nice-nano.jpg)
+
+The Pi cannot be a Bluetooth keyboard itself. Its own radio does Bluetooth, but
+BlueZ will not present a HID keyboard to a host the way the USB gadget does, so
+the keyboard is a second board on the end of a cable and the Pi only tells it
+what to type.
+
+**This shares the one USB port with BadUSB.** The port's direction is set at
+boot: peripheral for BadUSB, host for BadBLE. They are mutually exclusive, and
+switching costs a reboot. Each module's menu writes the overlay and offers it.
+
+**Tap reset once, not twice.** A double tap puts the board into its bootloader
+and it comes up as a NICENANO drive with no firmware running — easy to do by
+reflex, and it looks like the board has died. One tap, or a replug, restarts
+the firmware.
+
+**The cable is the same trap as BadUSB's.** A charge-only lead leaves the board
+unpowered and absent from `lsusb`, which reads as a dead board rather than a
+dead cable.
+
+The board needs CircuitPython and the `adafruit_ble` library on it before any
+of this works; [`badble/README.md`](badble/README.md) covers setting it up, and
+the pin numbers in the photograph are not used — everything goes over USB.
 
 ## Infrared
 
