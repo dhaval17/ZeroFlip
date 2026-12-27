@@ -1,11 +1,13 @@
 # ZeroFlip
 
-A pocket multi-tool for radio, RFID, NFC, infrared and hardware hacking, built on a
-**Raspberry Pi Zero 2 W**. ZeroFlip aims to cover the features of the Flipper Zero with
-off-the-shelf add-on modules, and to use more of what a full Linux board can do.
+A pocket multi-tool for radio, Bluetooth, RFID, NFC, infrared and hardware hacking,
+built on a **Raspberry Pi Zero 2 W**. ZeroFlip aims to cover the features of the
+Flipper Zero with off-the-shelf add-on modules, and to use more of what a full
+Linux board can do.
 
-> Status: early. The CLI launcher, the BadUSB, BadBLE and Infrared modules
-> work; other modules are planned.
+> Status: early. The CLI launcher and four modules work — BadUSB, BadBLE,
+> Infrared and Bluetooth. The rest are planned; see the feature map below for
+> what exists and what does not.
 
 ## Running it
 
@@ -23,8 +25,17 @@ under `sudo` automatically. It shows the ZeroFlip interface and a menu of
 modules; type a module's number to open it, or `q` to quit.
 
 Modules register themselves from `*/module.sh`, so each new feature folder adds
-itself to the menu. The first module is [BadUSB](badusb/); [BadBLE](badble/)
-does the same job over Bluetooth, through a bridge board.
+itself to the menu:
+
+- [BadUSB](badusb/) — keystroke injection down a USB cable, the first module.
+- [BadBLE](badble/) — the same job over Bluetooth, through a bridge board.
+- [Infrared](ir/) — learn and replay remotes. Written, but nothing is soldered
+  yet, so it has never met its hardware.
+- [Bluetooth](bluetooth/) — listen to what is advertising nearby, with the Pi's
+  own radio or with the BadBLE board.
+
+Each module's folder has a README of its own covering how it works and what it
+cannot do.
 
 ## Feature map
 
