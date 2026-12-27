@@ -373,8 +373,10 @@ Two things it decides for you:
 demos but are deliberately not tracked by git, so they are never committed by
 accident and never travel to anyone else's ZeroFlip — each device builds up its
 own set. The flip side is that they are not backed up either: copy them off
-yourself if you would mind losing them. Only the `demo_*` payloads ship with the
-project, and only those are held to having a description.
+yourself if you would mind losing them. The payloads that ship with the project
+are the `demo_*` ones and `any/test_charset.txt`; those are the ones held to
+having a description, and each is allowlisted by name in `.gitignore`, so
+adding another means adding a line there too.
 
 ## Naming payloads
 
@@ -419,6 +421,38 @@ Payloads live under `payloads/`:
 | `linux/`, `windows/`, `macos/` | that target only |
 
 The payload picker offers `any/` plus the selected target's own folder.
+
+### Checking a transport: `any/test_charset.txt`
+
+The demos are prose, so they lean on a handful of letters and carry few
+capitals — `demo_hello` types 90 characters of which 10 need a modifier. That
+makes a poor instrument for checking that a transport delivers *everything*.
+
+`test_charset` types every printable key of the layout instead — all 94, plus
+space — one kind per line so a wrong or missing character is easy to place:
+
+```
+abcdefghijklmnopqrstuvwxyz
+ABCDEFGHIJKLMNOPQRSTUVWXYZ
+0123456789
+`-=[]\;',./
+~_+{}|:"<>?
+!@#$%^&*()
+the quick brown fox jumps over a lazy dog
+```
+
+142 characters a run, 47 of them needing a modifier, and every two-state key in
+both states. It closes with words rather than solid blocks because a character
+immediately after a space turned out to be where losses clustered.
+
+It types only where the cursor already is, so open an empty text editor, play
+it, and compare. Comparing matters: a defect is one wrong character among 142,
+and the subtlest kind — a capital arriving in lowercase, its modifier lost and
+its letter kept — is easy to read straight past. Diff the result against the
+payload's own `STRING` lines rather than trusting an eyeball.
+
+Over Bluetooth it is the better of the two by some margin; see
+[`badble/README.md`](../badble/README.md) for what it found.
 
 ## DuckyScript commands
 
