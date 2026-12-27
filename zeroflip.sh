@@ -80,7 +80,14 @@ main_menu() {
         sel=$((10#$choice))
         if ((sel >= 1 && sel <= ${#idxs[@]})); then
           target="${idxs[$((sel - 1))]}"
-          "${ZF_MOD_FUNC[$target]}"
+          # A module that fails drops you back here; it never ends the app.
+          # Unguarded, set -e exits the whole program the moment a module hits
+          # a non-zero it did not expect - and prints nothing, so it reads as a
+          # crash. Calling it in an || list also suspends errexit for the whole
+          # module, which is the right trade for an interactive menu: a tool
+          # you are holding should say what went wrong, not vanish.
+          "${ZF_MOD_FUNC[$target]}" ||
+            zf_warn "${ZF_MOD_TITLE[$target]} stopped with an error - back to the menu."
         fi
         ;;
     esac

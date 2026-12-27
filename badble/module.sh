@@ -144,7 +144,12 @@ badble_status() {
   badble_firmware_state "$mp"
 
   echo
-  ( cd "$d" && python3 bridgectl.py --port "$port" status
+  # bridgectl exits non-zero to report an ordinary state - nothing paired, no
+  # board plugged in - which is exactly what a status screen exists to show.
+  # The app runs under set -e, where an unguarded non-zero here does not print
+  # a warning: it drops the whole menu to the shell prompt, with nothing on
+  # stderr to say why. Both the subshell and the pipeline have to tolerate it.
+  ( cd "$d" && { python3 bridgectl.py --port "$port" status || true; }
     # Connected is not the same as listening, nor as the right machine.
     if python3 bridgectl.py --port "$port" ping >/dev/null 2>&1; then
       python3 bridgectl.py --port "$port" check || true
@@ -154,7 +159,7 @@ badble_status() {
       WARN*) zf_warn "${line#WARN  }" ;;
       *)     zf_info "$line" ;;
     esac
-  done
+  done || true
 
   echo
   zf_info "Target OS   : $(badusb_get_target 2>/dev/null || echo "?")"
