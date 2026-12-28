@@ -657,8 +657,8 @@ class DataEventTests(unittest.TestCase):
 
 class FollowTests(unittest.TestCase):
 
-    def scanner(self, stream):
-        scanner = sn.SnifferScanner()
+    def scanner(self, stream, follow_drain=0):
+        scanner = sn.SnifferScanner(settle=0, follow_drain=follow_drain)
         scanner._serial = FakeSerial(stream)
         return scanner
 
@@ -756,6 +756,90 @@ class FollowTests(unittest.TestCase):
                   + frame(event(data_packet(llid=0b01)), packet_id=sn.EVENT_DATA))
         self.assertEqual(len(list(
             self.scanner(stream).follow("AA:BB:CC:DD:EE:FF", 0.4))), 1)
+
+    def test_stale_frames_are_drained_after_follow_command(self):
+        other = packet(body=bytes.fromhex("112233445566") + b"\x02\x01\x06")
+        stale = frame(event(other)) + frame(event(NAMED, flags=0x00))
+        scanner = self.scanner(stale, follow_drain=0.05)
+        seen = list(scanner.follow("AA:BB:CC:DD:EE:FF", 0.05))
+        self.assertEqual(seen, [])
+        self.assertEqual(scanner.heard, 0)
+        self.assertEqual(scanner.lost, 0)
+        self.assertEqual(scanner.strays, 0)
+        self.assertEqual(scanner.channels, {})
+
+    def test_default_settle_and_drain_are_positive(self):
+        scanner = sn.SnifferScanner()
+        self.assertGreater(scanner.settle, 0)
+        self.assertGreater(scanner.follow_drain, 0)
+
+    def test_connect_ind_fields_are_decoded(self):
+        # Hand-built CONNECT_IND: InitA 11:22:33:44:55:66 (random),
+        # AdvA AA:BB:CC:DD:EE:FF (public), AA 0x50654d96, CRCInit 0xc384f1,
+        # WinSize 3 (3.75 ms), WinOffset 15 (18.75 ms), Interval 39 (48.75 ms),
+        # Latency 0, Timeout 42 (420 ms), all 37 channels on, hop 16, SCA 1.
+        body = (bytes.fromhex("665544332211")
+                + bytes.fromhex("ffeeddccbbaa")
+                + bytes.fromhex("964d6550f184c3030f00270000002a00ffffffff1f30"))
+        info = sn.parse_connect_ind(packet(pdu_type=sn.PDU_CONNECT_IND,
+                                           random=True, body=body))
+        self.assertIsNotNone(info)
+        self.assertEqual(info.initiator, "11:22:33:44:55:66")
+        self.assertTrue(info.initiator_random)
+        self.assertEqual(info.advertiser, "AA:BB:CC:DD:EE:FF")
+        self.assertFalse(info.advertiser_random)
+        self.assertEqual(info.access_address, 0x50654D96)
+        self.assertEqual(info.crc_init, 0xC384F1)
+        self.assertAlmostEqual(info.win_size_ms, 3.75)
+        self.assertAlmostEqual(info.win_offset_ms, 18.75)
+        self.assertAlmostEqual(info.interval_ms, 48.75)
+        self.assertEqual(info.latency, 0)
+        self.assertEqual(info.timeout_ms, 420)
+        self.assertEqual(info.active_channels, 37)
+        self.assertEqual(info.hop, 16)
+        self.assertEqual(info.sca, 1)
+
+    def test_short_connect_ind_returns_none(self):
+        self.assertIsNone(sn.parse_connect_ind(
+            packet(pdu_type=sn.PDU_CONNECT_IND, body=b"\x00" * 10)))
+
+    def test_stray_connect_ind_is_dropped_while_following(self):
+        body = (bytes.fromhex("112233445566")
+                + bytes.fromhex("665544332211")
+                + bytes(22))
+        opening = packet(pdu_type=sn.PDU_CONNECT_IND, body=body)
+        scanner = self.scanner(frame(event(opening)))
+        seen = list(scanner.follow("AA:BB:CC:DD:EE:FF", 0.4))
+        self.assertEqual(seen, [])
+        self.assertEqual(scanner.strays, 1)
+
+    def test_scan_request_targeting_the_device_is_yielded(self):
+        req = packet(pdu_type=sn.PDU_SCAN_REQ,
+                     body=bytes.fromhex("665544332211ffeeddccbbaa"))
+        other = packet(pdu_type=sn.PDU_SCAN_REQ,
+                       body=bytes.fromhex("665544332211001122334455"))
+        scanner = self.scanner(frame(event(other, channel=38))
+                               + frame(event(req, channel=39, rssi=52)))
+        seen = list(scanner.follow("AA:BB:CC:DD:EE:FF", 0.4))
+        self.assertEqual(len(seen), 1)
+        self.assertIsInstance(seen[0], sn.ScanRequest)
+        self.assertEqual(seen[0].scanner, "11:22:33:44:55:66")
+        self.assertEqual(seen[0].target, "AA:BB:CC:DD:EE:FF")
+        self.assertEqual(seen[0].event.channel, 39)
+        self.assertEqual(scanner.strays, 1)
+
+    def test_adv_and_data_channels_are_tracked_separately(self):
+        stream = (frame(event(NAMED, channel=37))
+                  + frame(event(data_packet(llid=0b01), channel=12),
+                          packet_id=sn.EVENT_DATA)
+                  + frame(event(data_packet(llid=0b01), channel=27),
+                          packet_id=sn.EVENT_DATA))
+        scanner = self.scanner(stream)
+        seen = list(scanner.follow("AA:BB:CC:DD:EE:FF", 0.4))
+        self.assertEqual(seen[0].event.channel, 37)
+        self.assertEqual(scanner.adv_channels, {37: 1})
+        self.assertEqual(scanner.data_channels, {12: 1, 27: 1})
+        self.assertEqual(scanner.channels, {37: 1, 12: 1, 27: 1})
 
 
 class FollowCommandLineTests(unittest.TestCase):

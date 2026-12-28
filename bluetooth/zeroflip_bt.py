@@ -241,12 +241,21 @@ def cmd_follow(args):
     scanner = snifferscan.SnifferScanner(
         port=getattr(args, "port", None) or RADIO_PORTS[SNIFFER])
     now = time.strftime
-    adverts = packets = empties = ciphered = connections = 0
+    adverts = scan_reqs = packets = empties = ciphered = connections = 0
     announced = 0.0
+    last_summary = None
     encrypted = False
 
     def say(text):
         print("  %s  %s" % (now("%H:%M:%S"), text))
+
+    def fmt_radio(event, rssi=None):
+        ch = "ch=%02d" % event.channel if event is not None else "ch=--"
+        power = rssi if rssi is not None else (
+            event.rssi if event is not None else None)
+        if power is None:
+            return ch
+        return "%s  %4d dBm" % (ch, power)
 
     try:
         with scanner:
@@ -274,19 +283,37 @@ def cmd_follow(args):
                                        random_address):
                 if isinstance(seen, snifferscan.Advert):
                     adverts += 1
+                    summary = advertising.summary(
+                        advertising.describe(seen.report.data))
+                    if summary:
+                        last_summary = summary
                     # A device can advertise a hundred times a second; one
                     # line each would bury the connection when it comes.
                     if time.monotonic() - announced > 5:
                         announced = time.monotonic()
-                        say("advertising   %4d dBm  %s"
-                            % (seen.report.rssi,
-                               advertising.summary(
-                                   advertising.describe(seen.report.data))
-                               or seen.report.kind))
+                        say("advertising   %s  %s"
+                            % (fmt_radio(seen.event, seen.report.rssi),
+                               summary or last_summary or seen.report.kind))
+                elif isinstance(seen, snifferscan.ScanRequest):
+                    scan_reqs += 1
+                    say("scan request  %s  from %s"
+                        % (fmt_radio(seen.event), seen.scanner))
                 elif isinstance(seen, snifferscan.Connected):
                     connections += 1
                     encrypted = False
-                    say("*** connected ***")
+                    if seen.event is not None:
+                        say("*** connected ***  %s" % fmt_radio(seen.event))
+                    else:
+                        say("*** connected ***")
+                    if seen.info is not None:
+                        info = seen.info
+                        print("            %s -> %s"
+                              % (info.initiator, info.advertiser))
+                        print("            AA 0x%08x · interval %.2f ms · "
+                              "timeout %d ms · latency %d · hop %d · %d/37 ch"
+                              % (info.access_address, info.interval_ms,
+                                 info.timeout_ms, info.latency, info.hop,
+                                 info.active_channels))
                 elif isinstance(seen, snifferscan.Disconnected):
                     say("*** disconnected ***")
                     encrypted = False
@@ -298,13 +325,14 @@ def cmd_follow(args):
                             continue
                     if encrypted:
                         ciphered += 1
-                    say("  %s" % connection.describe(seen.pdu, encrypted))
+                    say("  %s  %s"
+                        % (fmt_radio(seen.event),
+                           connection.describe(seen.pdu, encrypted)))
                     if connection.starts_encryption(seen.pdu) and not encrypted:
                         encrypted = True
                         print("            from here the connection is "
-                              "encrypted: sizes and\n"
-                              "            directions only, and no way to "
-                              "read what is inside")
+                              "encrypted: sizes only,\n"
+                              "            and no way to read what is inside")
     except hciscan.ScanError as exc:
         print("\n%s" % exc, file=sys.stderr)
         return 1
@@ -315,12 +343,24 @@ def cmd_follow(args):
           % (adverts, "" if adverts == 1 else "s",
              connections, "" if connections == 1 else "s",
              packets, "" if packets == 1 else "s"))
+    if scan_reqs:
+        print("%d scan request%s targeting %s."
+              % (scan_reqs, "" if scan_reqs == 1 else "s", target))
     if packets:
         print("%d of those were empty keep-alives%s."
               % (empties, "" if args.all else ", not shown"))
     if ciphered:
-        print("%d were encrypted, so only their size and direction are known."
+        print("%d were encrypted, so only their size is known."
               % ciphered)
+    adv_ch = getattr(scanner, "adv_channels", None)
+    if adv_ch:
+        print("Advertising channels: %s."
+              % ", ".join("%d (%d)" % (c, n) for c, n in sorted(adv_ch.items())))
+    data_ch = getattr(scanner, "data_channels", None)
+    if data_ch:
+        print("Data channels hopped (%d): %s."
+              % (len(data_ch),
+                 ", ".join("%d (%d)" % (c, n) for c, n in sorted(data_ch.items()))))
     if scanner.lost:
         print("%d packet%s failed the checksum and %s ignored."
               % (scanner.lost, "" if scanner.lost == 1 else "s",
@@ -330,6 +370,10 @@ def cmd_follow(args):
               "board's filter and %s ignored."
               % (scanner.strays, "" if scanner.strays == 1 else "s",
                  "was" if scanner.strays == 1 else "were"))
+    if adverts and not connections and not args.only_advertisements:
+        print("No connection seen. CONNECT_IND is one packet on channel 37, "
+              "38 or 39;\ntry connecting again (disconnect first if a "
+              "previous attempt stayed up).")
     if not adverts and not packets:
         print("Nothing from that address. It may be asleep, already in a\n"
               "connection the board did not see start, or using a private\n"

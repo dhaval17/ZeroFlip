@@ -226,8 +226,8 @@ bluetooth_follow() {
     zf_pause; return
   fi
   zf_info "Lock onto one device and report what passes once it connects:"
-  zf_info "which way each packet went and what kind it was. Pairing is"
-  zf_info "readable; after encryption starts, only sizes and directions are."
+  zf_info "the channel, signal strength and packet type. Pairing is"
+  zf_info "readable; after encryption starts, only packet sizes are."
   echo
   zf_warn "Follow devices you own, or have permission to test."
   echo

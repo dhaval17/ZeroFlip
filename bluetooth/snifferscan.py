@@ -63,6 +63,15 @@ DEFAULT_PORT = "/dev/ttyACM0"
 #: Nominal only - the link is USB, which carries bytes at its own speed.
 BAUDRATE = 1000000
 
+#: How long to wait after opening the serial port so USB CDC settles before
+#: a command that matters (especially REQ_FOLLOW) is written.
+OPEN_SETTLE_SECONDS = 1.5
+
+#: How long to discard frames right after sending REQ_FOLLOW. The dongle
+#: streams scan packets continuously and reset_input_buffer() only clears
+#: what the host has already read, leaving stale frames in the USB TX pipe.
+FOLLOW_DRAIN_SECONDS = 1.0
+
 # SLIP framing.
 SLIP_START, SLIP_END, SLIP_ESC = 0xAB, 0xBC, 0xCD
 
@@ -120,14 +129,15 @@ FOLLOW_ONLY_LEGACY = 0x02
 FOLLOW_CODED_PHY = 0x04
 FOLLOW_INTO_CONNECTIONS = 0x00
 
-#: Bit 6 of the first PDU header byte: the advertiser's address is random.
+#: Bit 6 of the first PDU header byte: TxAdd (advertiser or initiator address
+#: is random). Bit 7 is RxAdd (target/advertiser address in SCAN_REQ/CONNECT_IND).
 PDU_RANDOM_ADDRESS = 0x40
+PDU_RANDOM_RX_ADDRESS = 0x80
 
 PUBLIC, RANDOM = 0x00, 0x01
 
-#: The advertising PDU that opens a connection. The board hands it over as
-#: an ordinary advertising event rather than announcing it, so this is what
-#: tells us a connection has begun.
+#: Advertising PDUs handled specifically while following a device.
+PDU_SCAN_REQ = 0x03
 PDU_CONNECT_IND = 0x05
 
 #: Link-layer PDU type -> the event type `hciscan.Report` names.
@@ -384,20 +394,117 @@ def report_from_packet(packet, rssi):
                   event_type, rssi, bytes(body[6:]))
 
 
+class ConnectInd:
+    """Decoded link-layer CONNECT_IND parameters for a new LE connection."""
+
+    __slots__ = (
+        "initiator", "initiator_random", "advertiser", "advertiser_random",
+        "access_address", "crc_init", "win_size_ms", "win_offset_ms",
+        "interval_ms", "latency", "timeout_ms", "channel_map",
+        "active_channels", "hop", "sca",
+    )
+
+    def __init__(self, initiator, initiator_random, advertiser,
+                 advertiser_random, access_address, crc_init, win_size_ms,
+                 win_offset_ms, interval_ms, latency, timeout_ms, channel_map,
+                 active_channels, hop, sca):
+        self.initiator = initiator
+        self.initiator_random = initiator_random
+        self.advertiser = advertiser
+        self.advertiser_random = advertiser_random
+        self.access_address = access_address
+        self.crc_init = crc_init
+        self.win_size_ms = win_size_ms
+        self.win_offset_ms = win_offset_ms
+        self.interval_ms = interval_ms
+        self.latency = latency
+        self.timeout_ms = timeout_ms
+        self.channel_map = channel_map
+        self.active_channels = active_channels
+        self.hop = hop
+        self.sca = sca
+
+
+def parse_connect_ind(packet):
+    """Parse a CONNECT_IND link-layer packet, or return None if unusable.
+
+    Layout inside the sniffer's packet (with the spare byte at offset 6):
+    AA(4), header(2), spare(1), InitA(6), AdvA(6), LLData(22).
+    """
+    if len(packet) < PAYLOAD_OFFSET + 34:
+        return None
+    header = packet[4]
+    if (header & 0x0F) != PDU_CONNECT_IND or packet[5] < 34:
+        return None
+    base = PAYLOAD_OFFSET
+    init_a = format_address(packet[base:base + 6])
+    adv_a = format_address(packet[base + 6:base + 12])
+    access_address = int.from_bytes(packet[base + 12:base + 16], "little")
+    crc_init = int.from_bytes(packet[base + 16:base + 19], "little")
+    win_size = packet[base + 19] * 1.25
+    win_offset = int.from_bytes(packet[base + 20:base + 22], "little") * 1.25
+    interval = int.from_bytes(packet[base + 22:base + 24], "little") * 1.25
+    latency = int.from_bytes(packet[base + 24:base + 26], "little")
+    timeout = int.from_bytes(packet[base + 26:base + 28], "little") * 10
+    chm = bytes(packet[base + 28:base + 33])
+    active_ch = bin(int.from_bytes(chm, "little") & ((1 << 37) - 1)).count("1")
+    hop_sca = packet[base + 33]
+    return ConnectInd(
+        initiator=init_a,
+        initiator_random=bool(header & PDU_RANDOM_ADDRESS),
+        advertiser=adv_a,
+        advertiser_random=bool(header & PDU_RANDOM_RX_ADDRESS),
+        access_address=access_address,
+        crc_init=crc_init,
+        win_size_ms=win_size,
+        win_offset_ms=win_offset,
+        interval_ms=interval,
+        latency=latency,
+        timeout_ms=timeout,
+        channel_map=chm,
+        active_channels=active_ch,
+        hop=hop_sca & 0x1F,
+        sca=(hop_sca >> 5) & 0x07,
+    )
+
+
+def parse_scan_request(packet):
+    """Return (scanner_addr, target_addr) for a SCAN_REQ packet, or None."""
+    if len(packet) < PAYLOAD_OFFSET + 12:
+        return None
+    if (packet[4] & 0x0F) != PDU_SCAN_REQ or packet[5] < 12:
+        return None
+    return (format_address(packet[PAYLOAD_OFFSET:PAYLOAD_OFFSET + 6]),
+            format_address(packet[PAYLOAD_OFFSET + 6:PAYLOAD_OFFSET + 12]))
+
+
 class Advert:
     """The followed device advertising, before or between connections."""
-    __slots__ = ("report",)
+    __slots__ = ("report", "event")
 
-    def __init__(self, report):
+    def __init__(self, report, event=None):
         self.report = report
+        self.event = event
+
+
+class ScanRequest:
+    """Another radio sent a SCAN_REQ to the followed device."""
+    __slots__ = ("event", "scanner", "target")
+
+    def __init__(self, event, scanner, target):
+        self.event = event
+        self.scanner = scanner
+        self.target = target
 
 
 class Connected:
     """Someone connected to the device being followed."""
-    __slots__ = ("raw",)
+    __slots__ = ("raw", "event", "info")
 
-    def __init__(self, raw):
+    def __init__(self, raw, event=None, info=None):
         self.raw = raw
+        self.event = event
+        self.info = info
 
 
 class Traffic:
@@ -420,16 +527,21 @@ class Disconnected:
 class SnifferScanner:
     """A scan running on the sniffer board, read over its serial link."""
 
-    def __init__(self, port=DEFAULT_PORT, active=False, baudrate=BAUDRATE):
+    def __init__(self, port=DEFAULT_PORT, active=False, baudrate=BAUDRATE,
+                 settle=OPEN_SETTLE_SECONDS, follow_drain=FOLLOW_DRAIN_SECONDS):
         self.port = port
         #: Accepted so every radio takes the same arguments, and ignored:
         #: this board cannot transmit. `cannot_transmit` says so out loud.
         self.active = active
         self.baudrate = baudrate
+        self.settle = settle
+        self.follow_drain = follow_drain
         self.heard = None            # advertising packets with a good checksum
         self.lost = 0                # ... and those that failed it
         self.strays = 0              # reported while following, but not the target
         self.channels = {}           # how many arrived on each channel
+        self.adv_channels = {}       # advertising channels (37-39) while following
+        self.data_channels = {}      # hopped data channels (0-36) while following
         self._serial = None
         self._counter = 0
         self._frames = FrameReader()
@@ -448,7 +560,11 @@ class SnifferScanner:
             raise SnifferError("pyserial is needed to talk to the board "
                                "(sudo apt install python3-serial)")
         try:
-            self._serial = serial.Serial(self.port, self.baudrate, timeout=0.2)
+            # Exclusive: two readers on one serial port silently steal
+            # bytes from each other, so both captures come out corrupt with
+            # nothing to say why. Better that the second one cannot open it.
+            self._serial = serial.Serial(self.port, self.baudrate, timeout=0.2,
+                                         exclusive=True)
         except Exception as exc:
             raise SnifferError(
                 "cannot open the sniffer at %s: %s\n"
@@ -456,6 +572,8 @@ class SnifferScanner:
                 "mode? A board running the bridge firmware appears at "
                 "%s instead." % (self.port, exc, "/dev/ttyACM1"))
         self._prime()
+        if self.settle > 0:
+            time.sleep(self.settle)
         return self
 
     def _prime(self):
@@ -581,12 +699,20 @@ class SnifferScanner:
         self._serial.reset_input_buffer()
         self._frames.reset()
         self.heard, self.lost, self.channels = 0, 0, {}
+        self.adv_channels, self.data_channels = {}, {}
         self.strays = 0
         self._counter = (self._counter + 1) & 0xFFFF
         self._serial.write(follow_command(address, random_address,
                                           only_advertisements,
                                           self._counter))
         self._serial.flush()
+
+        # Drain stale scan-mode frames still in flight from the dongle's USB
+        # buffer; otherwise hundreds to thousands of old advertisements and
+        # CRC failures pour into the start of the follow run.
+        if self.follow_drain > 0:
+            for _ in self._incoming(self.follow_drain):
+                pass
 
         for frame in self._incoming(seconds):
             if frame.packet_id == EVENT_CONNECT:
@@ -606,24 +732,42 @@ class SnifferScanner:
             self.heard += 1
             self.channels[event.channel] = self.channels.get(event.channel, 0) + 1
             if frame.packet_id == EVENT_ADVERTISING:
-                if len(event.packet) > 4 \
-                        and event.packet[4] & 0x0F == PDU_CONNECT_IND:
+                self.adv_channels[event.channel] = \
+                    self.adv_channels.get(event.channel, 0) + 1
+                pdu_type = event.packet[4] & 0x0F if len(event.packet) > 4 else -1
+                if pdu_type == PDU_CONNECT_IND:
                     # This firmware does not send the connect event the
                     # protocol describes; the packet itself is the notice.
-                    yield Connected(event.packet)
+                    info = parse_connect_ind(event.packet)
+                    if info is not None and wanted not in (
+                            info.initiator.upper(), info.advertiser.upper()):
+                        self.strays += 1
+                        continue
+                    yield Connected(event.packet, event=event, info=info)
+                    continue
+                if pdu_type == PDU_SCAN_REQ:
+                    req = parse_scan_request(event.packet)
+                    if req is None:
+                        continue
+                    scanner_addr, target_addr = req
+                    if target_addr.upper() != wanted:
+                        self.strays += 1
+                        continue
+                    yield ScanRequest(event, scanner_addr, target_addr)
                     continue
                 report = report_from_packet(event.packet, event.rssi)
                 if report is None:
                     continue
                 if report.address.upper() != wanted:
-                    # The board narrows what it reports, but not strictly:
-                    # how much else comes through varies from run to run.
-                    # Matching the address here is what makes following one
-                    # device actually mean one device.
+                    # The board's filter is strict once the stale USB queue
+                    # clears, but matching here guarantees stray frames
+                    # (e.g. right at a transition) never pollute the output.
                     self.strays += 1
                     continue
-                yield Advert(report)
+                yield Advert(report, event=event)
             else:
+                self.data_channels[event.channel] = \
+                    self.data_channels.get(event.channel, 0) + 1
                 pdu = pdu_from_packet(event.packet)
                 if pdu is not None:
                     yield Traffic(event, pdu)
