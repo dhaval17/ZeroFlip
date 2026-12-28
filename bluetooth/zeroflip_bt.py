@@ -44,6 +44,7 @@ class Device:
         self.rssi = report.rssi
         self.best_rssi = report.rssi
         self.fields = {}
+        self.channels = {}
         self.scan_response = False
         self.update(report)
 
@@ -52,6 +53,9 @@ class Device:
         self.last_seen = time.monotonic()
         self.rssi = report.rssi
         self.best_rssi = max(self.best_rssi, report.rssi)
+        if report.channel is not None:
+            self.channels[report.channel] = \
+                self.channels.get(report.channel, 0) + 1
         if report.is_scan_response:
             self.scan_response = True
         else:
@@ -178,12 +182,35 @@ def cmd_scan(args):
         return 0
 
     order = sorted(devices.values(), key=lambda d: -d.best_rssi)
-    print("  %-17s %-5s %-6s %-5s %s"
-          % ("ADDRESS", "RSSI", "SIGNAL", "SEEN", "WHAT IT SAYS IT IS"))
-    for dev in order:
-        print("  %-17s %4d  %-6s %5d %s"
-              % (dev.address, dev.best_rssi, bar(dev.best_rssi), dev.count,
-                 dev.summary or "-"))
+    show_channels = any(d.channels for d in order)
+    if show_channels:
+        print("  %-17s %-5s %-6s %-5s %-8s %s"
+              % ("ADDRESS", "RSSI", "SIGNAL", "SEEN", "CHANNELS",
+                 "WHAT IT SAYS IT IS"))
+        for dev in order:
+            ch_text = ",".join(str(c) for c in sorted(dev.channels)) or "-"
+            print("  %-17s %4d  %-6s %5d %-8s %s"
+                  % (dev.address, dev.best_rssi, bar(dev.best_rssi),
+                     dev.count, ch_text, dev.summary or "-"))
+    else:
+        print("  %-17s %-5s %-6s %-5s %s"
+              % ("ADDRESS", "RSSI", "SIGNAL", "SEEN", "WHAT IT SAYS IT IS"))
+        for dev in order:
+            print("  %-17s %4d  %-6s %5d %s"
+                  % (dev.address, dev.best_rssi, bar(dev.best_rssi),
+                     dev.count, dev.summary or "-"))
+
+    active_scanners = getattr(scanner, "scanners", None)
+    if active_scanners:
+        print("\nActive scanners sending SCAN_REQ:")
+        print("  %-17s %-5s %s" % ("SCANNER", "SEEN", "CHANNELS"))
+        ranked = sorted(active_scanners.items(),
+                        key=lambda item: -sum(item[1].values()))
+        for addr, by_ch in ranked:
+            total = sum(by_ch.values())
+            ch_counts = ", ".join("%d (%d)" % (c, n)
+                                  for c, n in sorted(by_ch.items()))
+            print("  %-17s %5d %s" % (addr, total, ch_counts))
     print()
     print("Addresses marked random are usually rotating privacy addresses: "
           "the\nsame phone will look like a different device later on.")

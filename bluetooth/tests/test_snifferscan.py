@@ -428,10 +428,16 @@ class ScannerTests(unittest.TestCase):
     def test_a_scan_request_in_the_stream_does_not_become_a_device(self):
         stream = frame(event(packet(
             pdu_type=0x03,
-            body=bytes.fromhex("ffeeddccbbaa112233445566"))))
+            body=bytes.fromhex("ffeeddccbbaa112233445566")), channel=38))
         scanner = self.scanner(stream)
         self.assertEqual(list(scanner.listen(0.4)), [])
         self.assertEqual(scanner.heard, 1)      # heard, just not a device
+        self.assertEqual(scanner.scanners, {"AA:BB:CC:DD:EE:FF": {38: 1}})
+
+    def test_scan_reports_carry_their_advertising_channel(self):
+        stream = frame(event(NAMED, channel=39))
+        reports = list(self.scanner(stream).listen(0.4))
+        self.assertEqual(reports[0].channel, 39)
 
     def test_losing_the_board_mid_scan_is_a_plain_error(self):
         # Unplugged, or a second program on the same port: pyserial raises

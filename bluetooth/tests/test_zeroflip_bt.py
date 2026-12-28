@@ -25,11 +25,22 @@ def record(ad_type, payload):
     return bytes([len(payload) + 1, ad_type]) + payload
 
 
-def report(data, rssi=-60, event_type=0x00):
-    return hciscan.Report(ADDRESS, 0x01, event_type, rssi, data)
+def report(data, rssi=-60, event_type=0x00, channel=None):
+    return hciscan.Report(ADDRESS, 0x01, event_type, rssi, data,
+                          channel=channel)
 
 
 class DeviceTests(unittest.TestCase):
+
+    def test_channels_are_tracked_when_reported(self):
+        device = bt.Device(report(b"", channel=37))
+        device.update(report(b"", channel=39))
+        device.update(report(b"", channel=37))
+        self.assertEqual(device.channels, {37: 2, 39: 1})
+
+    def test_channels_stay_empty_without_channel_metadata(self):
+        device = bt.Device(report(b""))
+        self.assertEqual(device.channels, {})
 
     def test_a_scan_response_completes_the_advertisement(self):
         # The advertisement carries the services, the scan response the name;

@@ -67,14 +67,17 @@ class HCIError(ScanError):
 class Report:
     """One advertising report: who, how loud, and what they said."""
 
-    __slots__ = ("address", "address_type", "event_type", "rssi", "data")
+    __slots__ = ("address", "address_type", "event_type", "rssi", "data",
+                 "channel")
 
-    def __init__(self, address, address_type, event_type, rssi, data):
+    def __init__(self, address, address_type, event_type, rssi, data,
+                 channel=None):
         self.address = address
         self.address_type = address_type
         self.event_type = event_type
         self.rssi = rssi
         self.data = data
+        self.channel = channel
 
     @property
     def kind(self):

@@ -372,7 +372,7 @@ def pdu_from_packet(packet):
                                    packet[PAYLOAD_OFFSET:PAYLOAD_OFFSET + length])
 
 
-def report_from_packet(packet, rssi):
+def report_from_packet(packet, rssi, channel=None):
     """A link-layer advertising packet into a `Report`, or None.
 
     None covers the packets a listing cannot use: one that is too short, a
@@ -391,7 +391,7 @@ def report_from_packet(packet, rssi):
         return None
     return Report(format_address(body[:6]),
                   RANDOM if header & PDU_RANDOM_ADDRESS else PUBLIC,
-                  event_type, rssi, bytes(body[6:]))
+                  event_type, rssi, bytes(body[6:]), channel=channel)
 
 
 class ConnectInd:
@@ -542,6 +542,7 @@ class SnifferScanner:
         self.channels = {}           # how many arrived on each channel
         self.adv_channels = {}       # advertising channels (37-39) while following
         self.data_channels = {}      # hopped data channels (0-36) while following
+        self.scanners = {}           # SCAN_REQ sender -> {channel: count}
         self._serial = None
         self._counter = 0
         self._frames = FrameReader()
@@ -631,6 +632,7 @@ class SnifferScanner:
         self._serial.reset_input_buffer()
         self._frames.reset()
         self.heard, self.lost, self.channels = 0, 0, {}
+        self.scanners = {}
         self._send(REQ_SCAN_CONT, SCAN_PAYLOAD)
 
         anything = False
@@ -647,7 +649,14 @@ class SnifferScanner:
             self.heard += 1
             self.channels[event.channel] = \
                 self.channels.get(event.channel, 0) + 1
-            report = report_from_packet(event.packet, event.rssi)
+            req = parse_scan_request(event.packet)
+            if req is not None:
+                scanner_addr, _ = req
+                by_ch = self.scanners.setdefault(scanner_addr, {})
+                by_ch[event.channel] = by_ch.get(event.channel, 0) + 1
+                continue
+            report = report_from_packet(event.packet, event.rssi,
+                                        channel=event.channel)
             if report is not None:
                 yield report
         if not anything:
@@ -755,7 +764,8 @@ class SnifferScanner:
                         continue
                     yield ScanRequest(event, scanner_addr, target_addr)
                     continue
-                report = report_from_packet(event.packet, event.rssi)
+                report = report_from_packet(event.packet, event.rssi,
+                                            channel=event.channel)
                 if report is None:
                     continue
                 if report.address.upper() != wanted:

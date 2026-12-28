@@ -81,6 +81,7 @@ Four caveats worth knowing before counting on any of it:
 | Flipper Zero feature | ZeroFlip hardware | Linux / software route |
 | --- | --- | --- |
 | Sub-GHz radio (300–928 MHz) | CC1101 module on SPI | spidev, custom driver |
+| 2.4 GHz radio (spectrum scan, ShockBurst / proprietary links, non-BLE peripherals) | nRF24L01+ PA+LNA module on SPI (3.3 V with decoupling cap) | spidev, custom driver |
 | 125 kHz RFID: other card types (HID Prox and others), writing, emulating | A 125 kHz front end that can also transmit, and T5577 cards to write to | custom driver |
 | NFC: genuine PN532 boards, writing, emulation | PN532 (`0x24`) or HW-147C (`Si512`) write support | libnfc / `si512` |
 | U2F / FIDO security key | Micro-USB data port in gadget mode | HID gadget with a FIDO stack |
