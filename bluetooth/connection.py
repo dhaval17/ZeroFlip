@@ -20,6 +20,8 @@ a packet is its size and direction. `describe` says so rather than guessing,
 because a plausible-looking name read out of encrypted bytes would be a lie.
 """
 
+import advertising
+
 #: Two bits at the bottom of a data packet's first header byte.
 LLID_RESERVED = 0b00
 LLID_CONTINUATION = 0b01      # more of a message, or an empty keep-alive
@@ -133,6 +135,95 @@ SIGNALLING_NAMES = {
     0x13: "connection parameter update response",
 }
 
+#: Link-layer / HCI disconnect and terminate reasons.
+ERROR_REASONS = {
+    0x05: "authentication failure",
+    0x08: "connection timeout",
+    0x13: "remote user terminated",
+    0x15: "remote low resources",
+    0x16: "local host terminated",
+    0x22: "LL response timeout",
+    0x3D: "MIC failure",
+    0x3E: "failed to establish",
+}
+
+#: ATT error codes (Bluetooth Core Spec, Vol 3 Part F §3.4.1.1).
+ATT_ERRORS = {
+    0x01: "invalid handle",
+    0x02: "read not permitted",
+    0x03: "write not permitted",
+    0x04: "invalid PDU",
+    0x05: "insufficient authentication",
+    0x06: "request not supported",
+    0x07: "invalid offset",
+    0x08: "insufficient authorization",
+    0x09: "prepare queue full",
+    0x0A: "attribute not found",
+    0x0B: "attribute not long",
+    0x0E: "unlikely error",
+    0x0F: "insufficient encryption",
+    0x10: "unsupported group type",
+    0x11: "insufficient resources",
+}
+
+#: BLE Link Layer version numbers (LL_VERSION_IND).
+LL_VERSIONS = {
+    0x06: "4.0",
+    0x07: "4.1",
+    0x08: "4.2",
+    0x09: "5.0",
+    0x0A: "5.1",
+    0x0B: "5.2",
+    0x0C: "5.3",
+    0x0D: "5.4",
+}
+
+#: Common LE feature bits (byte 0..1 of LL_FEATURE_*).
+LL_FEATURES = (
+    (0, "enc"),
+    (1, "conn-param"),
+    (2, "ext-reject"),
+    (3, "periph-feat"),
+    (4, "ping"),
+    (5, "dle"),
+    (6, "privacy"),
+    (7, "ext-scan"),
+    (8, "2M"),
+    (11, "coded"),
+    (12, "ext-adv"),
+    (14, "csa2"),
+)
+
+#: PHY bit values in LL_PHY_UPDATE_IND.
+PHY_NAMES = {0x01: "1M", 0x02: "2M", 0x04: "Coded"}
+
+#: SMP IO capabilities and pairing failure reasons.
+SMP_IO_CAPS = {
+    0x00: "DisplayOnly",
+    0x01: "DisplayYesNo",
+    0x02: "KeyboardOnly",
+    0x03: "NoInputNoOutput",
+    0x04: "KeyboardDisplay",
+}
+
+SMP_ERRORS = {
+    0x01: "passkey entry failed",
+    0x02: "OOB not available",
+    0x03: "auth requirements",
+    0x04: "confirm value failed",
+    0x05: "pairing not supported",
+    0x06: "encryption key size",
+    0x07: "command not supported",
+    0x08: "unspecified reason",
+    0x09: "repeated attempts",
+    0x0A: "invalid parameters",
+    0x0B: "DHKey check failed",
+    0x0C: "numeric comparison failed",
+}
+
+#: ATT opcodes carrying a value right after the 2-byte handle.
+ATTRIBUTE_HANDLE_WITH_VALUE = (0x12, 0x1B, 0x1D, 0x52, 0xD2)
+
 
 class PDU:
     """One packet inside a connection, as the link layer sees it."""
@@ -178,22 +269,179 @@ def attribute_handle(payload):
     return None
 
 
+def _format_value(data, limit=16):
+    """Compact hex (plus quoted ASCII when printable) for packet payloads."""
+    if not data:
+        return ""
+    shown = data[:limit]
+    text = shown.hex(" ")
+    if len(data) > limit:
+        text += " … (%dB)" % len(data)
+    if len(data) >= 2 and all(0x20 <= b <= 0x7E for b in data):
+        ascii_text = data[:limit].decode("ascii")
+        if len(data) > limit:
+            ascii_text += "…"
+        text += ' "%s"' % ascii_text
+    return text
+
+
+def _format_uuid(raw):
+    """Format a little-endian 16-bit or 128-bit UUID, naming known services."""
+    if len(raw) == 2:
+        code = raw[0] | (raw[1] << 8)
+        name = advertising.SERVICES.get(code)
+        return "0x%04x (%s)" % (code, name) if name else "0x%04x" % code
+    if len(raw) == 16:
+        b = bytes(reversed(raw)).hex()
+        return "%s-%s-%s-%s-%s" % (b[:8], b[8:12], b[12:16], b[16:20], b[20:])
+    return raw.hex()
+
+
+def _describe_control(payload):
+    opcode = payload[0]
+    name = CONTROL_NAMES.get(opcode, "control opcode %#04x" % opcode)
+    if opcode == 0x02 and len(payload) >= 2:
+        reason = payload[1]
+        label = ERROR_REASONS.get(reason)
+        return ("%s: %s (0x%02x)" % (name, label, reason) if label
+                else "%s: 0x%02x" % (name, reason))
+    if opcode == 0x0C and len(payload) >= 6:
+        ver = LL_VERSIONS.get(payload[1], "0x%02x" % payload[1])
+        comp = payload[2] | (payload[3] << 8)
+        sub = payload[4] | (payload[5] << 8)
+        return "%s: %s, %s, sub 0x%04x" % (
+            name, ver, advertising.company(comp), sub)
+    if opcode in (0x08, 0x09, 0x0E) and len(payload) >= 9:
+        bits = int.from_bytes(payload[1:9], "little")
+        flags = [label for bit, label in LL_FEATURES if bits & (1 << bit)]
+        if flags:
+            return "%s: %s" % (name, ", ".join(flags))
+        return "%s: none" % name
+    if opcode in (0x14, 0x15) and len(payload) >= 9:
+        rx_oct = payload[1] | (payload[2] << 8)
+        tx_oct = payload[5] | (payload[6] << 8)
+        return "%s: rx %dB, tx %dB" % (name, rx_oct, tx_oct)
+    if opcode == 0x18 and len(payload) >= 3:
+        c_to_p = PHY_NAMES.get(payload[1], "0x%02x" % payload[1])
+        p_to_c = PHY_NAMES.get(payload[2], "0x%02x" % payload[2])
+        return "%s: c->p %s, p->c %s" % (name, c_to_p, p_to_c)
+    return name
+
+
+def _describe_attribute(payload):
+    opcode = payload[0]
+    name = ATTRIBUTE_NAMES.get(opcode, "attribute opcode %#04x" % opcode)
+    if opcode == 0x01 and len(payload) >= 5:
+        req_op = payload[1]
+        handle = payload[2] | (payload[3] << 8)
+        code = payload[4]
+        req_name = ATTRIBUTE_NAMES.get(req_op, "0x%02x" % req_op)
+        reason = ATT_ERRORS.get(code)
+        detail = ("%s (0x%02x)" % (reason, code)) if reason else "0x%02x" % code
+        return "%s: %s, handle 0x%04x -> %s" % (name, req_name, handle, detail)
+    if opcode in (0x02, 0x03) and len(payload) >= 3:
+        mtu = payload[1] | (payload[2] << 8)
+        return "%s: %d" % (name, mtu)
+    if opcode in (0x08, 0x10) and len(payload) >= 7:
+        start = payload[1] | (payload[2] << 8)
+        end = payload[3] | (payload[4] << 8)
+        return "%s: 0x%04x..0x%04x, %s" % (
+            name, start, end, _format_uuid(payload[5:]))
+    if opcode == 0x11 and len(payload) >= 2:
+        step = payload[1]
+        if step >= 6 and len(payload) >= 2 + step:
+            entries = []
+            for off in range(2, len(payload) - step + 1, step):
+                start = payload[off] | (payload[off + 1] << 8)
+                end = payload[off + 2] | (payload[off + 3] << 8)
+                uuid = _format_uuid(payload[off + 4:off + step])
+                entries.append("0x%04x..0x%04x %s" % (start, end, uuid))
+            if len(entries) > 2:
+                return "%s: %s, +%d more" % (
+                    name, ", ".join(entries[:2]), len(entries) - 2)
+            return "%s: %s" % (name, ", ".join(entries))
+        return name
+    if opcode == 0x09 and len(payload) >= 2:
+        step = payload[1]
+        if step >= 3 and len(payload) >= 2 + step:
+            entries = []
+            for off in range(2, len(payload) - step + 1, step):
+                handle = payload[off] | (payload[off + 1] << 8)
+                val = payload[off + 2:off + step]
+                entries.append("0x%04x=%s" % (handle, val.hex()))
+            if len(entries) > 2:
+                return "%s: %s, +%d more" % (
+                    name, ", ".join(entries[:2]), len(entries) - 2)
+            return "%s: %s" % (name, ", ".join(entries))
+        return name
+    if opcode == 0x0C and len(payload) >= 5:
+        handle = payload[1] | (payload[2] << 8)
+        offset = payload[3] | (payload[4] << 8)
+        return "%s, handle 0x%04x, offset %d" % (name, handle, offset)
+    if opcode in (0x0B, 0x0D) and len(payload) >= 2:
+        return "%s: %s" % (name, _format_value(payload[1:]))
+    handle = attribute_handle(payload)
+    if handle is not None:
+        text = "%s, handle %#06x" % (name, handle)
+        if opcode in ATTRIBUTE_HANDLE_WITH_VALUE and len(payload) > 3:
+            text += ": %s" % _format_value(payload[3:])
+        return text
+    return name
+
+
+def _describe_pairing(payload):
+    opcode = payload[0]
+    name = PAIRING_NAMES.get(opcode, "pairing opcode %#04x" % opcode)
+    if opcode in (0x01, 0x02) and len(payload) >= 5:
+        io_cap = SMP_IO_CAPS.get(payload[1], "0x%02x" % payload[1])
+        auth = payload[3]
+        flags = []
+        if auth & 0x03:
+            flags.append("bond")
+        if auth & 0x04:
+            flags.append("mitm")
+        if auth & 0x08:
+            flags.append("lesc")
+        if auth & 0x10:
+            flags.append("keypress")
+        auth_text = ",".join(flags) or "none"
+        return "%s: io=%s, auth=%s, key=%dB" % (
+            name, io_cap, auth_text, payload[4])
+    if opcode == 0x05 and len(payload) >= 2:
+        reason = payload[1]
+        label = SMP_ERRORS.get(reason)
+        return ("%s: %s (0x%02x)" % (name, label, reason) if label
+                else "%s: 0x%02x" % (name, reason))
+    return name
+
+
+def _describe_signalling(payload):
+    opcode = payload[0]
+    name = SIGNALLING_NAMES.get(opcode, "signalling code %#04x" % opcode)
+    if opcode == 0x12 and len(payload) >= 12:
+        min_i = (payload[4] | (payload[5] << 8)) * 1.25
+        max_i = (payload[6] | (payload[7] << 8)) * 1.25
+        lat = payload[8] | (payload[9] << 8)
+        timeout = (payload[10] | (payload[11] << 8)) * 10
+        return "%s: %.2f-%.2f ms, latency %d, timeout %d ms" % (
+            name, min_i, max_i, lat, timeout)
+    if opcode == 0x13 and len(payload) >= 6:
+        result = payload[4] | (payload[5] << 8)
+        return "%s: %s" % (name, "accepted" if result == 0 else "rejected")
+    return name
+
+
 def describe_message(cid, payload):
-    """What an L2CAP message is, from its channel and first byte."""
+    """What an L2CAP message is, from its channel and payload."""
     if not payload:
         return "%s, empty" % CHANNEL_NAMES.get(cid, "channel %#06x" % cid)
-    opcode = payload[0]
     if cid == CID_ATTRIBUTE:
-        name = ATTRIBUTE_NAMES.get(opcode, "attribute opcode %#04x" % opcode)
-        handle = attribute_handle(payload)
-        if handle is not None:
-            return "%s, handle %#06x" % (name, handle)
-        return name
+        return _describe_attribute(payload)
     if cid == CID_PAIRING:
-        return PAIRING_NAMES.get(opcode, "pairing opcode %#04x" % opcode)
+        return _describe_pairing(payload)
     if cid == CID_SIGNALLING:
-        return SIGNALLING_NAMES.get(opcode, "signalling code %#04x" % opcode)
-    return "channel %#06x, opcode %#04x" % (cid, opcode)
+        return _describe_signalling(payload)
+    return "channel %#06x, opcode %#04x" % (cid, payload[0])
 
 
 def describe(pdu, encrypted=False):
@@ -208,8 +456,7 @@ def describe(pdu, encrypted=False):
             return "control, encrypted (%d bytes)" % len(pdu.payload)
         if not pdu.payload:
             return "control, empty"
-        opcode = pdu.payload[0]
-        return CONTROL_NAMES.get(opcode, "control opcode %#04x" % opcode)
+        return _describe_control(pdu.payload)
     if pdu.is_empty:
         return "empty"
     if encrypted:

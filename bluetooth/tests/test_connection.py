@@ -89,28 +89,29 @@ class AttributeTests(unittest.TestCase):
     def test_a_notification_names_its_handle(self):
         self.assertEqual(
             c.describe(message(c.CID_ATTRIBUTE, b"\x1b\x2a\x00\x63")),
-            "notification, handle 0x002a")
+            "notification, handle 0x002a: 63")
 
     def test_an_mtu_exchange_is_named_without_inventing_a_handle(self):
-        self.assertEqual(c.describe(message(c.CID_ATTRIBUTE, b"\x02\xf7\x00")),
-                         "MTU request")
+        text = c.describe(message(c.CID_ATTRIBUTE, b"\x02\xf7\x00"))
+        self.assertEqual(text, "MTU request: 247")
+        self.assertNotIn("handle", text)
 
     def test_a_write_command_is_told_apart_from_a_write_request(self):
         self.assertEqual(c.describe(message(c.CID_ATTRIBUTE, b"\x52\x05\x00\x01")),
-                         "write command, handle 0x0005")
+                         "write command, handle 0x0005: 01")
         self.assertEqual(c.describe(message(c.CID_ATTRIBUTE, b"\x12\x05\x00\x01")),
-                         "write request, handle 0x0005")
+                         "write request, handle 0x0005: 01")
 
     def test_a_read_response_carries_a_value_not_a_handle(self):
         # Caught on real traffic: a read response is the value alone, so
         # reading two of its bytes as a handle invents a convincing number.
         text = c.describe(message(c.CID_ATTRIBUTE, b"\x0b\x02\x6b\x01"))
-        self.assertEqual(text, "read response")
+        self.assertEqual(text, "read response: 02 6b 01")
         self.assertNotIn("handle", text)
 
     def test_a_read_blob_response_is_the_same(self):
         self.assertEqual(c.describe(message(c.CID_ATTRIBUTE, b"\x0d\x01\x02")),
-                         "read blob response")
+                         "read blob response: 01 02")
 
     def test_the_request_that_asked_for_it_still_names_its_handle(self):
         self.assertEqual(c.describe(message(c.CID_ATTRIBUTE, b"\x0a\x02\x6b")),
@@ -143,7 +144,13 @@ class PairingTests(unittest.TestCase):
     def test_pairing_is_readable_because_it_happens_before_encryption(self):
         # The point of showing it: this is the part a sniffer can still see.
         text = c.describe(message(c.CID_PAIRING, b"\x01\x04\x00\x2d\x10\x0f"))
-        self.assertEqual(text, "pairing request")
+        self.assertEqual(
+            text, "pairing request: io=KeyboardDisplay, auth=bond,mitm,lesc, key=16B")
+
+    def test_pairing_failed_decodes_reason(self):
+        self.assertEqual(
+            c.describe(message(c.CID_PAIRING, b"\x05\x04")),
+            "pairing failed: confirm value failed (0x04)")
 
 
 class SignallingTests(unittest.TestCase):
@@ -175,6 +182,50 @@ class ShapeTests(unittest.TestCase):
         part = pdu(c.LLID_START, b"\x28\x00\x04\x00\x1b\x2a\x00")
         self.assertEqual(c.describe(part),
                          "notification, handle 0x002a, continues")
+
+    def test_printable_read_response_shows_ascii_alongside_hex(self):
+        text = c.describe(message(c.CID_ATTRIBUTE, b"\x0bTEST"))
+        self.assertEqual(text, 'read response: 54 45 53 54 "TEST"')
+
+    def test_att_error_decodes_request_handle_and_reason(self):
+        text = c.describe(message(c.CID_ATTRIBUTE, b"\x01\x0a\x12\x00\x0a"))
+        self.assertEqual(
+            text, "error: read request, handle 0x0012 -> attribute not found (0x0a)")
+
+    def test_read_by_group_response_names_known_services(self):
+        body = bytes.fromhex("110601000700001808000b000f18")
+        text = c.describe(message(c.CID_ATTRIBUTE, body))
+        self.assertEqual(
+            text,
+            "read by group response: 0x0001..0x0007 0x1800 (Generic Access), "
+            "0x0008..0x000b 0x180f (Battery)")
+
+    def test_control_payloads_decode_version_features_length_phy_and_terminate(self):
+        self.assertEqual(
+            c.describe(pdu(c.LLID_CONTROL, b"\x02\x13")),
+            "terminate: remote user terminated (0x13)")
+        self.assertEqual(
+            c.describe(pdu(c.LLID_CONTROL, b"\x0c\x09\x59\x00\x34\x12")),
+            "version: 5.0, Nordic Semiconductor, sub 0x1234")
+        self.assertEqual(
+            c.describe(pdu(c.LLID_CONTROL, b"\x09\x21\x01\x00\x00\x00\x00\x00\x00")),
+            "feature response: enc, dle, 2M")
+        self.assertEqual(
+            c.describe(pdu(c.LLID_CONTROL, b"\x15\xfb\x00\x48\x08\x1b\x00\x48\x01")),
+            "length response: rx 251B, tx 27B")
+        self.assertEqual(
+            c.describe(pdu(c.LLID_CONTROL, b"\x18\x02\x01")),
+            "PHY update: c->p 2M, p->c 1M")
+
+    def test_signalling_connection_param_update_decodes_values(self):
+        body = bytes.fromhex("12010800180028000000a401")
+        self.assertEqual(
+            c.describe(message(c.CID_SIGNALLING, body)),
+            "connection parameter update request: 30.00-50.00 ms, "
+            "latency 0, timeout 4200 ms")
+        self.assertEqual(
+            c.describe(message(c.CID_SIGNALLING, b"\x13\x01\x02\x00\x00\x00")),
+            "connection parameter update response: accepted")
 
     def test_a_complete_message_does_not_claim_to_continue(self):
         self.assertNotIn("continues",
