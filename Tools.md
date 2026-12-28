@@ -168,6 +168,10 @@ centimetres. The transistor is what buys real range, and it costs pennies.
 | RDM6300 module (also sold as RDM630), with its coil | Reads 125 kHz EM4100 cards and sends their numbers over a serial line |
 | 125 kHz EM4100 card or fob | Something to read; often not included with the module |
 
+![An RDM6300 module from the chip side, with its pins labelled: 5V, GND, one
+unlabelled, RX and TX along the top right edge, and ANT1 and ANT2 for the coil
+at the bottom left](docs/images/rdm6300.png)
+
 Three wires and no other parts.
 
 **Wiring:** module `5V` → pin 4, `GND` → pin 9, `TX` → GPIO15 (pin 10). Its `RX`
