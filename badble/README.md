@@ -86,6 +86,14 @@ It will not scan while a host is connected, and it stops advertising while a
 scan runs. One radio cannot do two jobs at once, and a stuttering keyboard is a
 worse trade than a refused scan.
 
+**Flashing sniffer firmware takes the board away from BadBLE.** Nordic's nRF
+Sniffer is the other thing an nRF52840 can usefully be, and the Bluetooth
+module can scan with that too — but it replaces CircuitPython, so the board
+stops being a keyboard and stops answering the bridge's commands until
+CircuitPython is flashed back. It also changes address: CircuitPython offers
+two serial ports and the sniffer firmware one, so the board turns up at
+`/dev/ttyACM0` rather than `/dev/ttyACM1`.
+
 ## First run
 
 The first time a nice!nano is plugged in, `badble/first_run.sh` walks the whole

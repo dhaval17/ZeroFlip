@@ -22,12 +22,13 @@ BLUETOOTH_STATE_DIR=/var/lib/zeroflip
 BLUETOOTH_RADIO_FILE="$BLUETOOTH_STATE_DIR/bluetooth-radio"
 BLUETOOTH_RADIO_DEFAULT="pi"
 BLUETOOTH_NANO_PORT_DEFAULT="/dev/ttyACM1"
+BLUETOOTH_SNIFFER_PORT_DEFAULT="/dev/ttyACM0"
 
 bluetooth_get_radio() {
   local r=""
   [[ -f $BLUETOOTH_RADIO_FILE ]] &&
     r="$(tr -d "[:space:]" < "$BLUETOOTH_RADIO_FILE" 2>/dev/null || true)"
-  case "$r" in pi | nano) ;; *) r="$BLUETOOTH_RADIO_DEFAULT" ;; esac
+  case "$r" in pi | nano | sniffer) ;; *) r="$BLUETOOTH_RADIO_DEFAULT" ;; esac
   printf '%s\n' "$r"
 }
 
@@ -41,26 +42,48 @@ bluetooth_nano_port() {
   fi
 }
 
+# The sniffer board's serial. It runs nRF Sniffer firmware rather than
+# CircuitPython, which offers one serial port where CircuitPython offers two -
+# so the same board moves from ttyACM1 to ttyACM0 when it is reflashed.
+bluetooth_sniffer_port() {
+  printf '%s\n' "${BLUETOOTH_SNIFFER_PORT:-$BLUETOOTH_SNIFFER_PORT_DEFAULT}"
+}
+
+# Whichever port the chosen radio lives on; the Pi's own radio has none.
+bluetooth_radio_port() {
+  case "$(bluetooth_get_radio)" in
+    sniffer) bluetooth_sniffer_port ;;
+    *) bluetooth_nano_port ;;
+  esac
+}
+
 bluetooth_choose_radio() {
   local choice current
   current="$(bluetooth_get_radio)"
   echo
-  zf_info "Which radio listens. Both decode to the same thing; they differ"
-  zf_info "in which aerial does the listening."
+  zf_info "Which radio listens. All three decode to the same thing; they"
+  zf_info "differ in which aerial does the listening, and in what they can"
+  zf_info "hear besides plain advertisements."
   echo
-  printf '   1)  pi     the Pi'"'"'s own radio%s\n' \
+  printf '   1)  pi       the Pi'"'"'s own radio%s\n' \
     "$([[ $current == pi ]] && echo '   (current)')"
   zf_info "          shares one chip and aerial with Wi-Fi, so a long scan"
   zf_info "          slows anything over Wi-Fi, SSH included"
-  printf '   2)  nano   the nice!nano bridge board%s\n' \
+  printf '   2)  nano     the nice!nano bridge board%s\n' \
     "$([[ $current == nano ]] && echo '   (current)')"
   zf_info "          its own radio and aerial, so Wi-Fi is untouched - but"
   zf_info "          it cannot scan while a host is connected to BadBLE"
+  printf '   3)  sniffer  a board running nRF Sniffer firmware%s\n' \
+    "$([[ $current == sniffer ]] && echo '   (current)')"
+  zf_info "          hears all three advertising channels at once, and the"
+  zf_info "          requests and replies other devices exchange - but it"
+  zf_info "          only receives, and cannot be BadBLE's keyboard"
   echo
-  choice="$(zf_ask "Radio [1-2, b to go back]:")" || return 0
+  choice="$(zf_ask "Radio [1-3, b to go back]:")" || return 0
   case "$choice" in
     1) choice=pi ;;
     2) choice=nano ;;
+    3) choice=sniffer ;;
     *) zf_err "Not a listed choice."; zf_pause; return 0 ;;
   esac
   mkdir -p "$BLUETOOTH_STATE_DIR"
@@ -69,6 +92,9 @@ bluetooth_choose_radio() {
     if [[ $choice == nano ]] && [[ ! -e "$(bluetooth_nano_port)" ]]; then
       zf_warn "The board is not at $(bluetooth_nano_port) right now."
       zf_warn "Check BadBLE > Bridge status before scanning."
+    elif [[ $choice == sniffer ]] && [[ ! -e "$(bluetooth_sniffer_port)" ]]; then
+      zf_warn "Nothing at $(bluetooth_sniffer_port) right now."
+      zf_warn "Plug the sniffer board in, with the USB port in host mode."
     fi
   else
     zf_err "Could not save the choice."
@@ -89,9 +115,19 @@ bluetooth_adapter_up() {
 bluetooth_status() {
   local d="$ZF_ROOT/$BLUETOOTH_DIR_NAME" radio port
   radio="$(bluetooth_get_radio)"
-  port="$(bluetooth_nano_port)"
+  port="$(bluetooth_radio_port)"
 
-  if [[ $radio == nano ]]; then
+  if [[ $radio == sniffer ]]; then
+    if [[ -e $port ]]; then
+      zf_ok "Radio       : nRF Sniffer board at $port"
+    else
+      zf_warn "Radio       : sniffer selected, but nothing at $port"
+      zf_info "              plug it in, with the USB port in host mode"
+    fi
+    zf_info "              receives only: no active scan, and not a keyboard"
+    zf_info "              hears all three advertising channels"
+    echo
+  elif [[ $radio == nano ]]; then
     if [[ -e $port ]]; then
       zf_ok "Radio       : nice!nano bridge at $port"
     else
@@ -137,19 +173,26 @@ bluetooth_ask_seconds() {
 bluetooth_scan() {                       # bluetooth_scan [--active]
   local d="$ZF_ROOT/$BLUETOOTH_DIR_NAME" secs
   echo
-  if ! bluetooth_adapter_present; then
+  if [[ $(bluetooth_get_radio) == pi ]] && ! bluetooth_adapter_present; then
     zf_err "No hci0, so there is nothing to listen with."
     zf_pause; return
   fi
   if [[ ${1:-} == --active ]]; then
-    zf_warn "An active scan sends scan requests, so this radio becomes"
-    zf_warn "visible to anything listening. Passive scanning only receives."
-    zf_confirm "Scan actively?" || return 0
+    if [[ $(bluetooth_get_radio) == sniffer ]]; then
+      zf_info "The sniffer board only receives, so this scan stays passive."
+      zf_info "It does still pick up the replies other people's scanners"
+      zf_info "draw out, which is where many names come from."
+      echo
+    else
+      zf_warn "An active scan sends scan requests, so this radio becomes"
+      zf_warn "visible to anything listening. Passive scanning only receives."
+      zf_confirm "Scan actively?" || return 0
+    fi
   fi
   secs="$(bluetooth_ask_seconds 10)" || return 0
   echo
   ( cd "$d" && python3 zeroflip_bt.py scan --seconds "$secs" \
-      --radio "$(bluetooth_get_radio)" --port "$(bluetooth_nano_port)" \
+      --radio "$(bluetooth_get_radio)" --port "$(bluetooth_radio_port)" \
       ${1:+--active} ) || zf_err "The scan did not finish."
   zf_pause
 }
@@ -168,8 +211,38 @@ bluetooth_watch() {
   secs="$(bluetooth_ask_seconds 30)" || return 0
   echo
   ( cd "$d" && python3 zeroflip_bt.py watch "$addr" --seconds "$secs" \
-      --radio "$(bluetooth_get_radio)" --port "$(bluetooth_nano_port)" ) \
+      --radio "$(bluetooth_get_radio)" --port "$(bluetooth_radio_port)" ) \
     || zf_err "Nothing heard from that address."
+  zf_pause
+}
+
+bluetooth_follow() {
+  local d="$ZF_ROOT/$BLUETOOTH_DIR_NAME" addr secs
+  echo
+  if [[ $(bluetooth_get_radio) != sniffer ]]; then
+    zf_err "This needs the sniffer board. Choose it under Radio first."
+    zf_info "A Bluetooth stack only hands over what is addressed to it, so"
+    zf_info "neither the Pi's own radio nor the bridge board can do this."
+    zf_pause; return
+  fi
+  zf_info "Lock onto one device and report what passes once it connects:"
+  zf_info "which way each packet went and what kind it was. Pairing is"
+  zf_info "readable; after encryption starts, only sizes and directions are."
+  echo
+  zf_warn "Follow devices you own, or have permission to test."
+  echo
+  addr="$(zf_ask "Address, as shown by a scan (b=back):")" || return 0
+  if ! [[ $addr =~ ^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$ ]]; then
+    zf_err "That is not a Bluetooth address (AA:BB:CC:DD:EE:FF)."
+    zf_pause; return
+  fi
+  secs="$(bluetooth_ask_seconds 60)" || return 0
+  echo
+  zf_info "Ctrl-C stops early and still prints the summary."
+  echo
+  ( cd "$d" && python3 zeroflip_bt.py follow "$addr" --seconds "$secs" \
+      --radio sniffer --port "$(bluetooth_radio_port)" ) \
+    || zf_err "Nothing came back from that address."
   zf_pause
 }
 
@@ -193,7 +266,7 @@ bluetooth_menu() {
   while true; do
     zf_banner
     zf_title "Bluetooth - listen to what is advertising nearby ($(bluetooth_get_radio))"
-    if [[ $(bluetooth_get_radio) == nano ]]; then
+    if [[ $(bluetooth_get_radio) != pi ]]; then
       :                               # the board is checked when a scan runs
     elif ! bluetooth_adapter_present; then
       zf_warn "No hci0: the radio is missing or disabled."
@@ -209,7 +282,8 @@ bluetooth_menu() {
    4)  Adapter and limits              (what it can and cannot hear)
    5)  Capture HCI traffic to a pcap   (this Pi's own traffic)
    6)  Run module self-tests
-   7)  Radio                           (the Pi, or the nice!nano)
+   7)  Radio                           (the Pi, the nice!nano, a sniffer)
+   8)  Follow into a connection        (sniffer only - what two devices say)
    b)  Back
 
 MENU
@@ -223,6 +297,7 @@ MENU
       6) echo; ( cd "$d" && python3 -m unittest discover -s tests ) \
            || zf_err "Tests failed."; zf_pause ;;
       7) bluetooth_choose_radio ;;
+      8) bluetooth_follow ;;
       b | B | q | Q) return 0 ;;
       *) ;;
     esac

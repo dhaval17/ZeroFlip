@@ -1,10 +1,11 @@
 # ZeroFlip Bluetooth
 
-Listen to what the air around you is advertising, using the Pi's own radio.
+Listen to what the air around you is advertising, with any of three radios:
+the Pi's own, the BadBLE bridge board, or a board running sniffer firmware.
 
-This is not the BadBLE bridge. BadBLE is a second board pretending to be a
-keyboard; this is the Pi's built-in Bluetooth, listening rather than pretending.
-They are independent — the bridge shows up in a scan like anything else.
+This is not the BadBLE bridge doing its usual job. BadBLE is a board pretending
+to be a keyboard; this module listens rather than pretends. They are
+independent — the bridge shows up in a scan like anything else.
 
 ## What it hears, and what it does not
 
@@ -13,11 +14,11 @@ find them: a name, the services on offer, a manufacturer's private blob. Every
 phone, speaker, watch and tag nearby is doing this constantly. That is what a
 scan collects.
 
-**Not connections.** Once two devices connect, their traffic hops across 37
-channels on a schedule only they know, and the Pi's radio cannot follow it. The
-chip has no monitor mode — no option here changes that, and no setting will.
-For real packet capture you need a dedicated sniffer; [`TODO.md`](../TODO.md)
-lists the hardware worth buying.
+**Connections, but only with the sniffer board.** Once two devices connect,
+their traffic hops across 37 channels on a schedule only they know. The Pi's
+own radio cannot follow that: the chip has no monitor mode, and no setting
+changes it. A board running sniffer firmware can, and **Follow into a
+connection** does — with real limits, set out below.
 
 What it *can* capture is Bluetooth traffic **this Pi is part of**, through
 `Capture HCI traffic to a pcap`. That comes from the host-controller interface,
@@ -26,20 +27,49 @@ you — but it is this device's own conversations only.
 
 ## Which radio
 
-There are two, and `Radio` in the menu chooses between them. The choice is
+There are three, and `Radio` in the menu chooses between them. The choice is
 remembered, and the menu title shows which is in use.
 
-| | The Pi's own | The nice!nano |
-| --- | --- | --- |
-| Aerial | shared with Wi-Fi | its own |
-| Effect on SSH | a long scan slows it | none |
-| Needs | nothing | the BadBLE board plugged in, USB port in host mode |
-| While BadBLE has a host | fine | refuses to scan |
+| | The Pi's own | The nice!nano | A sniffer board |
+| --- | --- | --- | --- |
+| What it is | a Bluetooth stack | a Bluetooth stack | a bare receiver |
+| Aerial | shared with Wi-Fi | its own | its own |
+| Effect on SSH | a long scan slows it | none | none |
+| Needs | nothing | the BadBLE board, USB port in host mode | an nRF52840 board flashed with nRF Sniffer, USB port in host mode |
+| Can transmit | yes, on an active scan | yes, on an active scan | never |
+| While BadBLE has a host | fine | refuses to scan | — |
 
-**Both decode to the same thing.** The board sends back raw advertising bytes
-and the Pi decodes them with the same code it uses for its own radio, so a scan
-looks identical whichever did the listening. They see the same room: the same
-devices turn up on both, give or take what was transmitting at the time.
+**They all decode to the same thing.** Each hands over raw advertising bytes
+and the same code reads them, so a scan looks the same whichever did the
+listening. They see the same room, give or take what was transmitting at the
+time.
+
+### What the sniffer board adds
+
+It is not a Bluetooth stack deciding what is worth reporting — it is a
+receiver handing over everything it demodulates.
+
+- **All three advertising channels, named.** A scan says how many packets
+  arrived on 37, 38 and 39. The other two radios merge them.
+- **What other devices say to each other.** Scan requests and the replies they
+  draw out are visible, so a name carried only in a scan response can turn up
+  without this Pi transmitting anything.
+- **Packets that failed their checksum, counted.** A large share means a weak
+  or crowded channel, which is worth telling apart from a quiet room.
+- **What passes inside a connection.** The one thing a Bluetooth stack cannot
+  give you, because a stack only hands over what is addressed to it.
+
+### What it costs
+
+- **It cannot transmit.** No active scan, no connecting, no keyboard. Asking
+  for an active scan gets a passive one and a line saying so.
+- **It is not the bridge any more.** The firmware replaces CircuitPython, so
+  the same board cannot be BadBLE's keyboard until it is flashed back — and it
+  moves from `/dev/ttyACM1` to `/dev/ttyACM0` when it does.
+- **It often hears fewer devices than the Pi.** It listens on one channel at a
+  time and a nice!nano's aerial is small; in one side-by-side test here the Pi
+  found eleven devices where the board found three. Use it for what it can say
+  about the packets it does catch, not for the longest list.
 
 **The board cannot be a keyboard and a scanner at once.** One radio cannot give
 a keyboard link its timing and chase advertisements at the same time, so the
@@ -110,13 +140,15 @@ recognise is shown as its number rather than guessed at.
 
 ## How it works
 
-Three pieces, split so that most of the code can be tested without a radio:
+Five files, split so that most of the code can be tested without a radio:
 
 | File | Does |
 | --- | --- |
 | [`advertising.py`](advertising.py) | Decodes advertising bytes: records, flags, names, services, beacons |
 | [`hciscan.py`](hciscan.py) | Talks to the Pi's controller over a raw HCI socket |
 | [`nanoscan.py`](nanoscan.py) | Drives a scan on the nice!nano, over its serial |
+| [`snifferscan.py`](snifferscan.py) | Reads a sniffer board's SLIP-framed packets |
+| [`connection.py`](connection.py) | Names what passes inside a connection |
 | [`zeroflip_bt.py`](zeroflip_bt.py) | The commands, and folding many packets into one device |
 
 No dependencies. The standard library opens `AF_BLUETOOTH` sockets on its own,
@@ -142,7 +174,93 @@ instead of quietly showing fewer devices.
 rejects the scan, no advertisements arrive — which reads as "nothing nearby".
 The scanner checks the controller's reply and says so instead.
 
+## Following a connection
+
+**Follow into a connection** in the menu, or `follow` from a shell, puts the
+board on one device and reports what happens to it: its advertisements, the
+moment something connects, each packet that then passes, and the end.
+
+```bash
+./zeroflip_bt.py follow AA:BB:CC:DD:EE:FF --radio sniffer
+./zeroflip_bt.py follow AA:BB:CC:DD:EE:FF --radio sniffer -s 120 --all
+./zeroflip_bt.py follow AA:BB:CC:DD:EE:FF --radio sniffer --only-advertisements
+```
+
+```
+  17:50:42  advertising    -25 dBm  My Speaker
+  17:50:47  *** connected ***
+  17:50:47    version
+  17:50:47    MTU request
+  17:50:47    length response
+  17:50:48    read by group request
+  17:50:48    write request, handle 0x000b
+  17:50:48    read request, handle 0x0012
+  17:50:51    channel map update
+  17:50:53    terminate
+
+741 advertisements, 1 connection, 426 packets inside them
+408 of those were empty keep-alives, not shown.
+```
+
+That is a real capture: a connection opening, the two ends agreeing versions
+and packet lengths, a client walking the other's attributes, and the link
+being closed.
+
+**Which way each packet went is not reported.** The published description of
+the protocol puts the direction in a flag bit. On the firmware this was built
+against, that bit was set on every packet captured — on the empty keep-alives
+both ends send as much as on anything else — so it does not tell the two
+apart. An arrow drawn from it would be wrong about half the time, so there is
+no arrow. [`TODO.md`](../TODO.md) keeps the thread.
+
+**Encryption ends the readable part.** Pairing happens in the clear and is
+shown step by step; after encryption starts, everything above the link layer
+is ciphertext. Each packet's size is still reported and nothing else is — a
+name read out of encrypted bytes would be invention. ZeroFlip cannot decrypt:
+the firmware will accept a key, but ZeroFlip does not give it one.
+
+**It has to see the connection begin.** Where the pair hop next is agreed in
+the packet that opens the connection, and that packet is also the only notice
+this firmware gives that a connection has started — it never sends the event
+the protocol describes for it. One packet, on one of three channels: a
+connection is sometimes missed, and the fix is to try again rather than to
+wait longer. Following a device that is already connected shows nothing until
+it next advertises.
+
+**Empty packets are most of a connection.** A connected pair trades
+keep-alives many times a second whether or not either has anything to say.
+They are counted and left out of the listing; `--all` puts them back.
+
+**Only the one device is reported.** The board narrows the stream, and
+ZeroFlip matches the address again, because how strictly the board filters
+varies from run to run. So a quiet result means that address is not on the
+air — not that the room is empty.
+
+**Following needs a much stronger signal than scanning does.** This is the
+limit you will hit first. Scanning only has to demodulate a packet that
+happens to arrive; following has to lock onto one device's timing and stay
+with it across the channels. Measured here, same board, same room:
+
+| | Scanning it | Following it |
+| --- | --- | --- |
+| A board on the next desk, -25 dBm | fine | 43 packets in 22 s |
+| A speaker across the room, -60 dBm | 31 packets in 25 s | **nothing at all** |
+
+A follow that stays silent on a device your scan lists every time is not a
+bug and not the wrong address: it is too far away. Move the board nearer —
+within a metre is a good target — before changing anything else.
+
+**A private address may belong to nothing by now.** Phones and watches rotate
+theirs every few minutes, so an address copied from an older scan often leads
+nowhere.
+
 ## Authorized use only
+
+**Following a connection is a step beyond listening.** An advertisement is
+broadcast to the room; a connection is two devices talking to each other.
+Follow devices you own, or have been asked to test. Intercepting other
+people's communications is an offence in many places however easily it is
+done, and being in the air is not a defence.
 
 Advertisements are broadcast to anyone in range, and listening to them is
 passive. But a record of which devices were where, and when, is personal

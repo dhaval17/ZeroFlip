@@ -87,11 +87,38 @@ class RadioChoiceTests(unittest.TestCase):
     def test_the_board_is_remembered(self):
         self.assertIn("nano", self._with_stored("nano\n").stdout.split())
 
+    def test_the_sniffer_is_remembered(self):
+        self.assertIn("sniffer", self._with_stored("sniffer\n").stdout.split())
+
     def test_rubbish_falls_back_rather_than_being_passed_on(self):
-        # It is handed to --radio, which only accepts the two.
-        for stored in ("", "   ", "wifi", "NANO!"):
+        # It is handed to --radio, which only accepts the three.
+        for stored in ("", "   ", "wifi", "NANO!", "sniffer!"):
             words = self._with_stored(stored).stdout.split()
             self.assertIn("pi", words, repr(stored))
+
+    def test_the_sniffer_port_has_a_fallback(self):
+        result = run("bluetooth_sniffer_port")
+        self.assert_survived(result, "asking for the sniffer port")
+        self.assertIn("/dev/ttyACM", result.stdout)
+
+    def test_the_sniffer_port_can_be_pointed_elsewhere(self):
+        result = run("BLUETOOTH_SNIFFER_PORT=/dev/ttyACM5 "
+                     "bluetooth_sniffer_port")
+        self.assertIn("/dev/ttyACM5", result.stdout)
+
+    def test_the_port_passed_to_a_scan_follows_the_chosen_radio(self):
+        # One board flashed two ways sits at two different ports, so handing
+        # a scan the wrong one would open a port that is not there.
+        for radio, expected in (("sniffer", "/dev/ttyACM0"),
+                                ("nano", "/dev/ttyACM1")):
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "radio")
+                with open(path, "w") as handle:
+                    handle.write(radio + "\n")
+                result = run('BLUETOOTH_RADIO_FILE=%s; bluetooth_radio_port'
+                             % path)
+                self.assert_survived(result, "asking for the %s port" % radio)
+                self.assertIn(expected, result.stdout, radio)
 
     def test_the_board_port_comes_from_badble_when_it_is_loaded(self):
         # BadBLE is the one place that knows how to find the data serial.

@@ -99,6 +99,7 @@ the pin numbers in the photograph are not used — everything goes over USB.
 | --- | --- |
 | None | The Pi Zero 2 W's own radio does it |
 | *(optional)* nice!nano, as fitted for BadBLE | A second radio, with an aerial of its own |
+| *(optional)* an nRF52840 board flashed with nRF Sniffer | A bare receiver: hears all three advertising channels, and follows one device into a connection |
 
 No added components, and nothing to install: the standard library opens the
 raw HCI socket the scanner reads from.
@@ -112,9 +113,14 @@ and one aerial on this board, so a long scan slows anything running over Wi-Fi
 — an SSH session into the Pi included. Scans are timed rather than open-ended
 because of it.
 
-Real packet capture, as opposed to listening to advertisements, needs hardware
-this board cannot substitute for; [TODO.md](TODO.md) lists the sniffers worth
-buying and what each can do.
+Real packet capture, as opposed to listening to advertisements, needs a
+receiver rather than a Bluetooth stack — and the nice!nano becomes one with
+Nordic's nRF Sniffer firmware, which flashes over USB and costs nothing.
+
+**A board does one job at a time.** That firmware replaces CircuitPython, so a
+board flashed as a sniffer is not BadBLE's keyboard until it is flashed back,
+and it changes which serial port it appears on. [TODO.md](TODO.md) lists the
+dedicated sniffers worth buying and what each can do.
 
 ## Infrared
 

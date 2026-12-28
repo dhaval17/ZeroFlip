@@ -21,8 +21,10 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import advertising                                            # noqa: E402
+import connection                                             # noqa: E402
 import hciscan                                                # noqa: E402
 import nanoscan                                               # noqa: E402
+import snifferscan                                            # noqa: E402
 
 
 class Device:
@@ -67,18 +69,36 @@ class Device:
         return advertising.summary(self.fields)
 
 
-PI, NANO = "pi", "nano"
+PI, NANO, SNIFFER = "pi", "nano", "sniffer"
+
+RADIO_NAMES = {
+    PI: "the Pi's radio",
+    NANO: "the nice!nano",
+    SNIFFER: "the sniffer board",
+}
+
+#: Each radio's serial, for when --port is not given. The boards are not
+#: interchangeable: CircuitPython offers two serial ports and the sniffer
+#: firmware one, so the same board changes address when it is reflashed.
+RADIO_PORTS = {
+    NANO: nanoscan.DEFAULT_PORT,
+    SNIFFER: snifferscan.DEFAULT_PORT,
+}
 
 
 def open_scanner(args):
     """The scanner for the chosen radio.
 
-    Both give back the same Reports carrying raw advertising bytes, so
+    All three give back the same Reports carrying raw advertising bytes, so
     everything past this point - decoding, folding, display - is the same
     whichever radio was used.
     """
-    if getattr(args, "radio", PI) == NANO:
-        return nanoscan.NanoScanner(port=args.port, active=args.active)
+    radio = getattr(args, "radio", PI)
+    port = getattr(args, "port", None) or RADIO_PORTS.get(radio)
+    if radio == NANO:
+        return nanoscan.NanoScanner(port=port, active=args.active)
+    if radio == SNIFFER:
+        return snifferscan.SnifferScanner(port=port, active=args.active)
     return hciscan.Scanner(device=args.device, active=args.active)
 
 
@@ -104,10 +124,16 @@ def bar(rssi):
 
 
 def cmd_scan(args):
+    sniffing = args.radio == SNIFFER
     print("Listening for %d seconds (%s scan) on %s. Advertisements only."
-          % (args.seconds, "active" if args.active else "passive",
-             "the nice!nano" if args.radio == NANO else "the Pi's radio"))
-    if args.active:
+          % (args.seconds,
+             "passive" if sniffing or not args.active else "active",
+             RADIO_NAMES.get(args.radio, args.radio)))
+    if args.active and sniffing:
+        print("This board only receives, so the scan is passive whatever is\n"
+              "asked of it. It does still pick up the replies other people's\n"
+              "scanners draw out, which is where many names come from.")
+    elif args.active:
         print("Active scanning transmits scan requests, so it is not quiet.")
     print()
 
@@ -122,11 +148,26 @@ def cmd_scan(args):
         print("\n%s" % exc, file=sys.stderr)
         return 1
     lost = getattr(scanner, "lost", 0)
-    if lost:
+    if lost and sniffing:
+        # Nothing was lost on the way here: these arrived and their checksum
+        # did not match, so the bytes cannot be trusted. A large share means
+        # a weak or crowded channel rather than a quiet room.
+        print("\n%d packet%s failed the checksum and %s ignored."
+              % (lost, "" if lost == 1 else "s",
+                 "was" if lost == 1 else "were"))
+    elif lost:
         # The board counts what it heard; a gap means lines were dropped on
         # the way back, not that the room went quiet.
         print("\n%d advertisement%s were lost between the board and here."
               % (lost, "" if lost == 1 else "s"))
+
+    channels = getattr(scanner, "channels", None)
+    if channels:
+        # Only this radio can say; the other two merge the three channels.
+        print("Heard on channel%s %s."
+              % ("" if len(channels) == 1 else "s",
+                 ", ".join("%d (%d packets)" % (c, n)
+                           for c, n in sorted(channels.items()))))
 
     named = [d for d in devices.values() if d.name]
     print("\n%d device%s heard, %d of them named.\n"
@@ -175,6 +216,124 @@ def cmd_watch(args):
               "be\nusing a rotating address that has since changed." % target)
         return 1
     print("\n%d packets from %s." % (heard, target))
+    return 0
+
+
+def cmd_follow(args):
+    """Follow one device into its connections, with the sniffer board."""
+    if args.radio != SNIFFER:
+        print("Following a connection needs the sniffer board — it is the one\n"
+              "thing the other two radios cannot do, because a Bluetooth stack\n"
+              "only reports what is addressed to it. Pick it with\n"
+              "--radio sniffer, or Radio in the menu.", file=sys.stderr)
+        return 2
+    target = args.address.upper()
+    try:
+        snifferscan.address_bytes(target)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 2
+
+    print("Following %s for %d seconds. Only this device is reported, so\n"
+          "silence means it is not on the air — not that the room is quiet.\n"
+          % (target, args.seconds))
+
+    scanner = snifferscan.SnifferScanner(
+        port=getattr(args, "port", None) or RADIO_PORTS[SNIFFER])
+    now = time.strftime
+    adverts = packets = empties = ciphered = connections = 0
+    announced = 0.0
+    encrypted = False
+
+    def say(text):
+        print("  %s  %s" % (now("%H:%M:%S"), text))
+
+    try:
+        with scanner:
+            random_address = args.address_type == "random"
+            if args.address_type == "auto":
+                # The board needs to be told whether the address is random,
+                # and gets it wrong silently: it simply never finds anything.
+                # Cheaper to listen for a moment than to make anyone look it
+                # up.
+                print("Listening for %s to see how it advertises..." % target)
+                heard = None
+                for report in scanner.listen(args.learn):
+                    if report.address.upper() == target:
+                        heard = report.address_type
+                        break
+                if heard is None:
+                    print("Not heard yet — assuming a public address. If "
+                          "nothing comes\nof it, try --address-type random.\n")
+                else:
+                    random_address = heard == snifferscan.RANDOM
+                    print("It uses a %s address.\n"
+                          % ("random" if random_address else "public"))
+            for seen in scanner.follow(target, args.seconds,
+                                       args.only_advertisements,
+                                       random_address):
+                if isinstance(seen, snifferscan.Advert):
+                    adverts += 1
+                    # A device can advertise a hundred times a second; one
+                    # line each would bury the connection when it comes.
+                    if time.monotonic() - announced > 5:
+                        announced = time.monotonic()
+                        say("advertising   %4d dBm  %s"
+                            % (seen.report.rssi,
+                               advertising.summary(
+                                   advertising.describe(seen.report.data))
+                               or seen.report.kind))
+                elif isinstance(seen, snifferscan.Connected):
+                    connections += 1
+                    encrypted = False
+                    say("*** connected ***")
+                elif isinstance(seen, snifferscan.Disconnected):
+                    say("*** disconnected ***")
+                    encrypted = False
+                else:
+                    packets += 1
+                    if seen.pdu.is_empty:
+                        empties += 1
+                        if not args.all:
+                            continue
+                    if encrypted:
+                        ciphered += 1
+                    say("  %s" % connection.describe(seen.pdu, encrypted))
+                    if connection.starts_encryption(seen.pdu) and not encrypted:
+                        encrypted = True
+                        print("            from here the connection is "
+                              "encrypted: sizes and\n"
+                              "            directions only, and no way to "
+                              "read what is inside")
+    except hciscan.ScanError as exc:
+        print("\n%s" % exc, file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print()
+
+    print("\n%d advertisement%s, %d connection%s, %d packet%s inside them"
+          % (adverts, "" if adverts == 1 else "s",
+             connections, "" if connections == 1 else "s",
+             packets, "" if packets == 1 else "s"))
+    if packets:
+        print("%d of those were empty keep-alives%s."
+              % (empties, "" if args.all else ", not shown"))
+    if ciphered:
+        print("%d were encrypted, so only their size and direction are known."
+              % ciphered)
+    if scanner.lost:
+        print("%d packet%s failed the checksum and %s ignored."
+              % (scanner.lost, "" if scanner.lost == 1 else "s",
+                 "was" if scanner.lost == 1 else "were"))
+    if getattr(scanner, "strays", 0):
+        print("%d advertisement%s from other devices came through the "
+              "board's filter and %s ignored."
+              % (scanner.strays, "" if scanner.strays == 1 else "s",
+                 "was" if scanner.strays == 1 else "were"))
+    if not adverts and not packets:
+        print("Nothing from that address. It may be asleep, already in a\n"
+              "connection the board did not see start, or using a private\n"
+              "address that has since changed.")
     return 0
 
 
@@ -237,13 +396,18 @@ def build_parser():
 
     def radio_options(sub):
         """The radio choice belongs to the commands that actually listen."""
-        sub.add_argument("--radio", choices=(PI, NANO), default=PI,
-                         help="which radio to listen with: the Pi's own, or "
-                              "the nice!nano bridge board, which has an "
-                              "aerial of its own and does not share one "
-                              "with Wi-Fi")
-        sub.add_argument("--port", default=nanoscan.DEFAULT_PORT,
-                         help="the board's data serial, for --radio nano")
+        sub.add_argument("--radio", choices=(PI, NANO, SNIFFER), default=PI,
+                         help="which radio to listen with: the Pi's own, the "
+                              "nice!nano bridge board, which has an aerial of "
+                              "its own and does not share one with Wi-Fi, or "
+                              "a board running nRF Sniffer firmware, which "
+                              "hears all three advertising channels and the "
+                              "exchanges between other devices")
+        sub.add_argument("--port", default=None,
+                         help="the board's serial, for --radio nano (default "
+                              "%s) or --radio sniffer (default %s)"
+                              % (nanoscan.DEFAULT_PORT,
+                                 snifferscan.DEFAULT_PORT))
         sub.add_argument("--active", action="store_true",
                          help="ask devices for their names (transmits)")
         return sub
@@ -258,6 +422,27 @@ def build_parser():
     watch.add_argument("address")
     watch.add_argument("-s", "--seconds", type=int, default=30)
     watch.set_defaults(func=cmd_watch)
+
+    chase = radio_options(
+        subs.add_parser("follow", help="follow one device into a connection "
+                                       "(sniffer board only)"))
+    chase.add_argument("address")
+    chase.add_argument("-s", "--seconds", type=int, default=60)
+    chase.add_argument("--all", action="store_true",
+                       help="show empty keep-alives too, not just real traffic")
+    chase.add_argument("--only-advertisements", action="store_true",
+                       dest="only_advertisements",
+                       help="stay on the advertising channels and do not "
+                            "follow it into a connection")
+    chase.add_argument("--address-type", choices=("auto", "public", "random"),
+                       default="auto", dest="address_type",
+                       help="whether the address is a random one. The board "
+                            "has to be told, and gets it wrong silently; "
+                            "auto listens first and works it out")
+    chase.add_argument("--learn", type=int, default=6, metavar="SECONDS",
+                       help="how long to listen before following, to work "
+                            "out the address type (default 6)")
+    chase.set_defaults(func=cmd_follow)
 
     info = subs.add_parser("info", help="what this radio is and is not")
     info.set_defaults(func=cmd_info)

@@ -32,7 +32,7 @@ itself to the menu:
 - [Infrared](ir/) — learn and replay remotes. Written, but nothing is soldered
   yet, so it has never met its hardware.
 - [Bluetooth](bluetooth/) — listen to what is advertising nearby, with the Pi's
-  own radio or with the BadBLE board.
+  own radio, the BadBLE board, or a board running sniffer firmware.
 - [RFID](rfid/) — read 125 kHz EM4100 cards and fobs, and save them as Flipper
   files.
 
@@ -50,8 +50,9 @@ Modules that ship and appear in the menu.
 | BadUSB (keystroke injection) | Micro-USB data port in gadget mode | `dwc2` + `libcomposite` HID gadget |
 | BadBLE (keystroke injection over Bluetooth) | nRF52840 board (nice!nano) on the USB port in host mode | CircuitPython bridge + `adafruit_ble` HID |
 | Infrared send and receive | IR receiver (TSOP38238) and IR LED with transistor driver | `gpio-ir` / `gpio-ir-tx` overlays, `ir-ctl` |
-| Bluetooth LE | Onboard radio, or the nice!nano | raw HCI socket, no dependencies |
+| Bluetooth LE advertising | Onboard radio, the nice!nano, or an nRF52840 board running nRF Sniffer firmware | raw HCI socket, or the sniffer's serial protocol |
 | 125 kHz RFID: read and save EM4100 cards | RDM6300 module on the serial port | pyserial |
+| Following a Bluetooth LE connection | nRF52840 board running nRF Sniffer firmware | its serial protocol, decoded here |
 
 Four caveats worth knowing before counting on any of it:
 
@@ -61,9 +62,11 @@ Four caveats worth knowing before counting on any of it:
 - **BadUSB and BadBLE cannot both be live.** The Pi has one usable USB port and
   its direction is a boot-time setting, so switching between them costs a
   reboot. Each module's menu offers the switch.
-- **Bluetooth hears advertisements, not connections.** The onboard radio has no
-  monitor mode, so it cannot follow traffic between other devices. It can
-  capture this Pi's own Bluetooth traffic, already decrypted.
+- **Only the sniffer board hears connections.** The Pi's own radio has no
+  monitor mode, so it cannot follow traffic between other devices; a board
+  running sniffer firmware can, and ZeroFlip reports what passes. What none of
+  them can do is decrypt: once a connection turns encryption on, only the
+  sizes of packets are left.
 - **RFID reads one kind of card and writes none.** The RDM6300 hears EM4100
   only: not HID Prox, and not NFC, which is another radio altogether.
 

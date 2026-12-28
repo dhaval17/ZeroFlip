@@ -49,9 +49,39 @@ Still to do, in rough order of value:
   the reason for the sniffer hardware below.
 - **Caveat:** Wi-Fi and Bluetooth share the chip and antenna, so scanning degrades
   any SSH session running over Wi-Fi.
-- **External sniffer**, for real packet capture — run it from a laptop, not the Pi,
-  whose only USB data port is in peripheral mode for BadUSB:
-  - Official Nordic **nRF52840 Dongle**. Flashes nRF Sniffer over USB, no J-Link.
+- **Sniffer firmware on the nice!nano** — **shipped for advertising**, see
+  [`bluetooth/`](bluetooth/README.md). Nordic's nRF Sniffer flashes over USB
+  with no J-Link and turns the board into a bare receiver; ZeroFlip reads it as
+  a third radio. It needs no laptop: the Pi's USB port in host mode drives it,
+  the same way it drives the bridge.
+  - **Following a connection shipped too.** `REQ_FOLLOW` locks the board onto
+    one device and the data-channel packets are decoded down to link-layer
+    control, L2CAP, attributes and pairing.
+  - **Unresolved: which way each packet went.** The protocol description puts
+    the direction in bit 1 of a data packet's flags. On this firmware that bit
+    was set on every packet captured, keep-alives from both ends included, so
+    it cannot be the direction as described. ZeroFlip reads the bit and
+    reports nothing from it. Worth settling against a capture where both ends
+    are known, or against Wireshark's view of the same traffic.
+  - **Also unresolved: the connect event.** `EVENT_CONNECT` (id 0x05) never
+    arrives; the `CONNECT_IND` advertising packet is what ZeroFlip treats as
+    the start of a connection, which works but means a connection is missed
+    when that one packet is.
+  - **Still to do: decrypting.** Once a connection turns encryption on, only
+    sizes and directions remain. The firmware takes a key with
+    `SET_TEMPORARY_KEY` (id 0x0C) for legacy pairing; ZeroFlip never sends
+    one, so nothing is decrypted. Worth having for testing your own devices.
+  - **Still to do: writing captures to a pcap**, so Wireshark can dissect
+    what ZeroFlip only summarises. The frames already arrive in the shape
+    Wireshark's `nordic_ble` dissector expects, plus a board-id byte.
+  - **Still to do: extended advertising.** `ADV_EXT_IND` puts its payload
+    somewhere else; ZeroFlip skips those rather than decoding them wrongly.
+  - **The catch:** the firmware replaces CircuitPython, so that board is not
+    BadBLE's keyboard until it is flashed back. A second board, or the dongle
+    below, avoids the swap.
+- **Dedicated sniffers**, if a reflashed nice!nano is not enough:
+  - Official Nordic **nRF52840 Dongle**. Same firmware, better aerial, and it
+    leaves the nice!nano free to be a keyboard.
   - The EBYTE E104-BT5032U is nRF52**832** (no Coded PHY) and needs a J-Link to reflash.
   - Ubertooth One only if Classic BR/EDR is needed.
   - TI CC1352/CC2652 + Sniffle is the strongest.
