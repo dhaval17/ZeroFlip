@@ -103,24 +103,23 @@ Still to do:
   documentation, but no file has made the trip.
 - **Deleting and renaming saved cards** from the menu.
 
-## NFC (PN532) — started, no answer from the chip yet
+## NFC (HW-147C / Si512)
 
-One evening with a red "PN532 V3" board, over I2C and then UART. It never gave a
-valid reply, and it was **not shown to be faulty**: the contact on its pins kept
-dropping out, which spoiled most of the tests. No code was kept.
+**Reading shipped** — see [`nfc/`](nfc/README.md). The red "PN532 V3" board
+turned out to be an **HW-147C V0.0.1 (`Si512`)** at I2C address **`0x28`**
+(`VersionReg = 0x82`), which requires `ControlReg = 0x10` (`Initiator` mode)
+before transmitting — explaining why standard PN532 libraries at `0x24` got no
+reply. The pure-Python `si512` driver from `hw147c-si512-rpi` is now vendored
+under `nfc/si512/`.
 
-- **Solder the header first**, and prove the wires before blaming the chip. The
-  first attempts were made with wires pushed into bare holes and mean nothing.
-- **Mode switches** (1 = ON): UART `0 0`, I2C `1 0`, SPI `0 1`. Change them with
-  the power off.
-- **I2C** is the simplest to check: `i2cdetect -y 1` should show `0x24`.
-- **UART** is 115200 baud on the pins marked SDA (its TXD) and SCL (its RXD).
-  The RFID reader has that port now, so NFC should use I2C or SPI.
-- **SPI** has not had a fair test: it was only tried before the header was
-  soldered.
-- **First question to ask it:** GetFirmwareVersion, `00 00 FF 02 FE D4 02 2A 00`.
-  Over UART it needs waking first, with `55 55` and some zeros, then a
-  SAMConfiguration command.
+Still to do:
+
+- **Verify on the Pi Zero 2 W** (driver itself was hardware-verified on a
+  Raspberry Pi 3 B+ over I2C at `0x28`).
+- **MIFARE Classic write / restore** inside the ZeroFlip menu (supported by
+  `si512.Si512.write_block`).
+- **Verify SPI wiring** (`SPITransport` is unit-tested only).
+- **Try saved `.nfc` files on a real Flipper Zero.**
 
 ## Security key (FIDO U2F)
 

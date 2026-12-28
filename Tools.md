@@ -99,7 +99,7 @@ the pin numbers in the photograph are not used — everything goes over USB.
 | --- | --- |
 | None | The Pi Zero 2 W's own radio does it |
 | *(optional)* nice!nano, as fitted for BadBLE | A second radio, with an aerial of its own |
-| *(optional)* an nRF52840 board flashed with nRF Sniffer | A bare receiver: hears all three advertising channels, and follows one device into a connection |
+| *(optional)* nice!nano v1.0 (nRF52840), reflashed with nRF Sniffer | A bare receiver: hears all three advertising channels, and follows one device into a connection |
 
 No added components, and nothing to install: the standard library opens the
 raw HCI socket the scanner reads from.
@@ -114,13 +114,24 @@ and one aerial on this board, so a long scan slows anything running over Wi-Fi
 because of it.
 
 Real packet capture, as opposed to listening to advertisements, needs a
-receiver rather than a Bluetooth stack — and the nice!nano becomes one with
-Nordic's nRF Sniffer firmware, which flashes over USB and costs nothing.
+receiver rather than a Bluetooth stack — and the nice!nano v1.0 (nRF52840)
+becomes one with Nordic's nRF Sniffer firmware, which flashes over USB and
+costs nothing.
+
+| Firmware field | Value |
+| --- | --- |
+| Board / SoC | nice!nano v1.0 (Nordic nRF52840) |
+| Firmware | nRF Sniffer for Bluetooth LE (nRF52840 Dongle build) |
+| Image | `sniffer_nrf52840dongle_nrf52840_4.1.1.hex` |
+| Version | 4.1.1 (UART protocol v3 from board, v1 from host) |
+| USB ID / `bcdDevice` | `1915:522a` (`bcdDevice 2.04`) — Nordic Semiconductor ASA |
+| Serial port | `/dev/ttyACM0` (single CDC interface) |
 
 **A board does one job at a time.** That firmware replaces CircuitPython, so a
 board flashed as a sniffer is not BadBLE's keyboard until it is flashed back,
-and it changes which serial port it appears on. [TODO.md](TODO.md) lists the
-dedicated sniffers worth buying and what each can do.
+and it moves from `/dev/ttyACM1` to `/dev/ttyACM0` when reflashed.
+[TODO.md](TODO.md) lists the dedicated sniffers worth buying and what each can
+do.
 
 ## Infrared
 
@@ -197,3 +208,24 @@ all work. NFC and MIFARE cards look identical and do not.
 
 It reads and nothing more. Writing cards takes different hardware, which is in
 [TODO.md](TODO.md); [`rfid/README.md`](rfid/README.md) covers setting this up.
+
+## NFC
+
+| Part | Role |
+| --- | --- |
+| HW-147C V0.0.1 (`Si512`) module | 13.56 MHz ISO 14443A reader over I2C (`0x28`), often sold as a "PN532 NFC V3" |
+| 13.56 MHz card or tag | MIFARE Classic 1K, NTAG21x / Ultralight, or contactless EMV card |
+
+![A red HW-147C V0.0.1 (Si512) NFC module showing the white PCB loop antenna,
+the 8-pin SPI header labelled RST, IRQ, GND, VCC, SS, MOSI, MISO, SCK, the
+4-pin header labelled GND, VCC, SCL, SDA, and the two-position DIP switch SW1
+with mode table HSU 0 0, I2C 1 0, SPI 0 1](docs/images/hw147c-si512.jpg)
+
+**DIP switch `SW1` (I2C mode):** `1 = ON (right)`, `2 = OFF (left)`.
+
+**Wiring:** `VCC` → pin 1 (**3.3 V**, never 5 V), `GND` → pin 6,
+`SDA` → pin 3 (GPIO2), `SCL` → pin 5 (GPIO3).
+
+Uses the pure-Python `si512` driver vendored from `hw147c-si512-rpi` (`smbus2`,
+optional `spidev` for SPI). See [`nfc/README.md`](nfc/README.md) for setup and
+the `0x28` vs `0x24` PN532 distinction.

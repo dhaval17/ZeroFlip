@@ -35,6 +35,9 @@ itself to the menu:
   own radio, the BadBLE board, or a board running sniffer firmware.
 - [RFID](rfid/) — read 125 kHz EM4100 cards and fobs, and save them as Flipper
   files.
+- [NFC](nfc/) — read and inspect 13.56 MHz NFC cards (HW-147C / Si512 over
+  I2C), including MIFARE Classic dumps, NTAG pages, masked EMV metadata, and
+  Flipper `.nfc` files.
 
 Each module's folder has a README of its own covering how it works and what it
 cannot do.
@@ -52,7 +55,8 @@ Modules that ship and appear in the menu.
 | Infrared send and receive | IR receiver (TSOP38238) and IR LED with transistor driver | `gpio-ir` / `gpio-ir-tx` overlays, `ir-ctl` |
 | Bluetooth LE advertising | Onboard radio, the nice!nano, or an nRF52840 board running nRF Sniffer firmware | raw HCI socket, or the sniffer's serial protocol |
 | 125 kHz RFID: read and save EM4100 cards | RDM6300 module on the serial port | pyserial |
-| Following a Bluetooth LE connection | nRF52840 board running nRF Sniffer firmware | its serial protocol, decoded here |
+| NFC (13.56 MHz ISO 14443A, MIFARE Classic, NTAG, EMV) | HW-147C (`Si512`) module over I2C (`0x28`) | vendored pure-Python `si512` driver (`smbus2`) |
+| Following a Bluetooth LE connection | nRF52840 board running nRF Sniffer firmware | SLIP serial protocol; decodes `CONNECT_IND`, `SCAN_REQ`, channel/RSSI and unencrypted LL/L2CAP/ATT/SMP payloads |
 
 Four caveats worth knowing before counting on any of it:
 
@@ -64,9 +68,11 @@ Four caveats worth knowing before counting on any of it:
   reboot. Each module's menu offers the switch.
 - **Only the sniffer board hears connections.** The Pi's own radio has no
   monitor mode, so it cannot follow traffic between other devices; a board
-  running sniffer firmware can, and ZeroFlip reports what passes. What none of
-  them can do is decrypt: once a connection turns encryption on, only the
-  sizes of packets are left.
+  running sniffer firmware can, showing connection parameters, channel hops,
+  signal strength, scan requests, and unencrypted payloads. It listens on one
+  advertising channel at a time (so a connection is often missed on a single
+  try), and it cannot decrypt: once encryption starts, only packet sizes are
+  left.
 - **RFID reads one kind of card and writes none.** The RDM6300 hears EM4100
   only: not HID Prox, and not NFC, which is another radio altogether.
 
@@ -76,13 +82,8 @@ Four caveats worth knowing before counting on any of it:
 | --- | --- | --- |
 | Sub-GHz radio (300–928 MHz) | CC1101 module on SPI | spidev, custom driver |
 | 125 kHz RFID: other card types (HID Prox and others), writing, emulating | A 125 kHz front end that can also transmit, and T5577 cards to write to | custom driver |
-| NFC (13.56 MHz, ISO 14443 A/B, MIFARE, NTAG) | PN532 on I2C, SPI or UART | libnfc |
-| iButton (1-Wire) | 1-Wire contact pads on a GPIO pin | `w1-gpio` overlay |
-| GPIO, UART, SPI, I2C tools | Pi 40-pin header | libgpiod, spidev, i2c-dev |
+| NFC: genuine PN532 boards, writing, emulation | PN532 (`0x24`) or HW-147C (`Si512`) write support | libnfc / `si512` |
 | U2F / FIDO security key | Micro-USB data port in gadget mode | HID gadget with a FIDO stack |
-| Wi-Fi (an add-on board on the Flipper) | Onboard 2.4 GHz radio | iw, wpa_supplicant |
-| 128×64 screen with D-pad and back button | 1.3" SH1106 OLED HAT with joystick and keys | luma.oled, gpiod |
-| Battery | LiPo with a charger/UPS board (e.g. PiSugar) | — |
 
 Until the screen is fitted the menu runs over SSH or a console, which is how
 everything above has been driven so far.

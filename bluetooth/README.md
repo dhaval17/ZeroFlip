@@ -140,15 +140,15 @@ recognise is shown as its number rather than guessed at.
 
 ## How it works
 
-Five files, split so that most of the code can be tested without a radio:
+Six files, split so that most of the code can be tested without a radio:
 
 | File | Does |
 | --- | --- |
 | [`advertising.py`](advertising.py) | Decodes advertising bytes: records, flags, names, services, beacons |
 | [`hciscan.py`](hciscan.py) | Talks to the Pi's controller over a raw HCI socket |
 | [`nanoscan.py`](nanoscan.py) | Drives a scan on the nice!nano, over its serial |
-| [`snifferscan.py`](snifferscan.py) | Reads a sniffer board's SLIP-framed packets |
-| [`connection.py`](connection.py) | Names what passes inside a connection |
+| [`snifferscan.py`](snifferscan.py) | Reads a sniffer board's SLIP-framed packets, `CONNECT_IND` and `SCAN_REQ` |
+| [`connection.py`](connection.py) | Decodes link-layer, L2CAP, ATT/GATT, SMP and signalling payloads |
 | [`zeroflip_bt.py`](zeroflip_bt.py) | The commands, and folding many packets into one device |
 
 No dependencies. The standard library opens `AF_BLUETOOTH` sockets on its own,
@@ -182,29 +182,39 @@ moment something connects, each packet that then passes, and the end.
 
 ```bash
 ./zeroflip_bt.py follow AA:BB:CC:DD:EE:FF --radio sniffer
+./zeroflip_bt.py follow AA:BB:CC:DD:EE:FF --radio sniffer --address-type public -s 120
 ./zeroflip_bt.py follow AA:BB:CC:DD:EE:FF --radio sniffer -s 120 --all
 ./zeroflip_bt.py follow AA:BB:CC:DD:EE:FF --radio sniffer --only-advertisements
 ```
 
 ```
-  17:50:42  advertising    -25 dBm  My Speaker
-  17:50:47  *** connected ***
-  17:50:47    version
-  17:50:47    MTU request
-  17:50:47    length response
-  17:50:48    read by group request
-  17:50:48    write request, handle 0x000b
-  17:50:48    read request, handle 0x0012
-  17:50:51    channel map update
-  17:50:53    terminate
+  19:44:16  advertising   ch=37   -46 dBm  My Speaker
+  19:44:17  scan request  ch=38   -58 dBm  from 11:22:33:44:55:66
+  19:44:18  *** connected ***  ch=38   -58 dBm
+            AA:11:22:33:44:55 -> AA:BB:CC:DD:EE:FF
+            AA 0x50655b1e · interval 48.75 ms · timeout 420 ms · latency 0 · hop 13 · 37/37 ch
+  19:44:18    ch=02   -45 dBm  feature response: enc, conn-param, ext-reject, periph-feat, ping, dle
+  19:44:18    ch=17   -52 dBm  MTU request: 517
+  19:44:18    ch=32   -55 dBm  read by group response: 0x0001..0x0007 0x1800 (Generic Access)
+  19:44:19    ch=10   -47 dBm  read response: 4d 79 20 53 70 65 61 6b 65 72 "My Speaker"
+  19:44:23    ch=05   -45 dBm  terminate: remote user terminated (0x13)
 
-741 advertisements, 1 connection, 426 packets inside them
-408 of those were empty keep-alives, not shown.
+681 advertisements, 1 connection, 67 packets inside them
+1 scan request targeting AA:BB:CC:DD:EE:FF.
+61 of those were empty keep-alives, not shown.
+Advertising channels: 37 (242), 38 (245), 39 (215).
+Data channels hopped (33): 0 (2), 1 (3), 2 (3), ...
 ```
 
-That is a real capture: a connection opening, the two ends agreeing versions
-and packet lengths, a client walking the other's attributes, and the link
-being closed.
+Each line shows the radio channel and signal strength so you can watch
+frequency hopping directly. Decoded payloads cover link-layer control
+(version, features, data length, PHY update, terminate reason), ATT/GATT
+(MTU, errors with handle and reason, service/characteristic discovery, reads,
+writes, notifications and indications as hex plus printable ASCII), SMP
+pairing (IO capabilities, auth flags, key size, failure reason), and L2CAP
+connection parameter updates.
+
+*(The snippet above illustrates the output shape with placeholder addresses.)*
 
 **Which way each packet went is not reported.** The published description of
 the protocol puts the direction in a flag bit. On the firmware this was built
@@ -220,21 +230,26 @@ name read out of encrypted bytes would be invention. ZeroFlip cannot decrypt:
 the firmware will accept a key, but ZeroFlip does not give it one.
 
 **It has to see the connection begin.** Where the pair hop next is agreed in
-the packet that opens the connection, and that packet is also the only notice
-this firmware gives that a connection has started — it never sends the event
-the protocol describes for it. One packet, on one of three channels: a
-connection is sometimes missed, and the fix is to try again rather than to
-wait longer. Following a device that is already connected shows nothing until
-it next advertises.
+the packet that opens the connection (`CONNECT_IND`), and that packet is also
+the only notice this firmware gives that a connection has started — it never
+sends the event the protocol describes for it. One radio hears one advertising
+channel at a time (37, 38 or 39), so a single attempt succeeds at best about
+a third of the time and less in a noisy room; retry (disconnecting first if a
+previous attempt stayed up) rather than waiting longer. Following a device
+that is already connected shows nothing until it next advertises.
 
 **Empty packets are most of a connection.** A connected pair trades
 keep-alives many times a second whether or not either has anything to say.
 They are counted and left out of the listing; `--all` puts them back.
 
-**Only the one device is reported.** The board narrows the stream, and
-ZeroFlip matches the address again, because how strictly the board filters
-varies from run to run. So a quiet result means that address is not on the
-air — not that the room is empty.
+**Only the one device is reported.** The serial port is opened exclusively so
+two readers cannot corrupt each other's stream. On open, ZeroFlip waits for
+USB CDC to settle (`1.5 s`) and drains stale scan-mode frames still queued in
+the dongle after sending `REQ_FOLLOW` (`1.0 s`) — `reset_input_buffer()` only
+clears what Linux has already read. Once cleared, the board's filter is
+strict; ZeroFlip also checks addresses (including `CONNECT_IND` and
+`SCAN_REQ`) in software so stray frames never pollute the output. A quiet
+result means that address is not on the air — not that the room is empty.
 
 **Following needs a much stronger signal than scanning does.** This is the
 limit you will hit first. Scanning only has to demodulate a packet that
