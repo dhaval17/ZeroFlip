@@ -38,8 +38,9 @@ itself to the menu:
 - [NFC](nfc/) — read and inspect 13.56 MHz NFC cards (HW-147C / Si512 over
   I2C), including MIFARE Classic dumps, NTAG pages, masked EMV metadata, and
   Flipper `.nfc` files.
-- [U2F](u2f/) — software FIDO U2F (CTAP1) dev security key over USB HID
-  (learning/dev only — keys live on the SD card).
+- [U2F](u2f/) — software FIDO2 (CTAP2.0 passkeys, resident keys, ClientPIN
+  Protocol 1) + U2F (CTAP1) dev security key over USB HID (learning/dev only —
+  keys live on the SD card).
 
 Each module's folder has a README of its own covering how it works and what it
 cannot do.
@@ -58,7 +59,7 @@ Modules that ship and appear in the menu.
 | Bluetooth LE advertising | Onboard radio, the nice!nano, or an nRF52840 board running nRF Sniffer firmware | raw HCI socket, or the sniffer's serial protocol |
 | 125 kHz RFID: read and save EM4100 cards | RDM6300 module on the serial port | pyserial |
 | NFC (13.56 MHz ISO 14443A, MIFARE Classic, NTAG, EMV) | HW-147C (`Si512`) module over I2C (`0x28`) | vendored pure-Python `si512` driver (`smbus2`) |
-| U2F / FIDO security key (CTAP1 dev key) | Micro-USB data port in gadget mode | `dwc2` + `libcomposite` FIDO HID (`0xF1D0`), `cryptography` |
+| U2F / FIDO2 security key (CTAP2.0 passkeys + CTAP1) | Micro-USB data port in gadget mode | `dwc2` + `libcomposite` FIDO HID (`0xF1D0`), canonical CBOR, `cryptography` |
 | Following a Bluetooth LE connection | nRF52840 board running nRF Sniffer firmware | SLIP serial protocol; decodes `CONNECT_IND`, `SCAN_REQ`, channel/RSSI and unencrypted LL/L2CAP/ATT/SMP payloads |
 
 Four caveats worth knowing before counting on any of it:
@@ -87,7 +88,6 @@ Four caveats worth knowing before counting on any of it:
 | 2.4 GHz radio (spectrum scan, ShockBurst / proprietary links, non-BLE peripherals) | nRF24L01+ PA+LNA module on SPI (3.3 V with decoupling cap) | spidev, custom driver |
 | 125 kHz RFID: other card types (HID Prox and others), writing, emulating | A 125 kHz front end that can also transmit, and T5577 cards to write to | custom driver |
 | NFC: genuine PN532 boards, writing, emulation | PN532 (`0x24`) or HW-147C (`Si512`) write support | libnfc / `si512` |
-| FIDO2 / CTAP2 passkeys (resident keys) | Micro-USB data port in gadget mode | CBOR + CTAP2 stack on top of `u2f/ctaphid.py` |
 
 Until the screen is fitted the menu runs over SSH or a console, which is how
 everything above has been driven so far.

@@ -28,6 +28,8 @@ from typing import Callable
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import cbor                                                   # noqa: E402
+import ctap2                                                  # noqa: E402
 import ctaphid                                                # noqa: E402
 import u2f                                                    # noqa: E402
 
@@ -97,15 +99,34 @@ class U2FServer:
         token: u2f.U2FToken,
         write_report: Callable[[bytes], None],
         *,
+        ctap2_token: ctap2.CTAP2Token | None = None,
         on_event: Callable[[str], None] | None = None,
+        on_cancel: Callable[[], bool] | None = None,
         verbosity: int = 1,
     ):
         self.token = token
+        self.ctap2_token = ctap2_token
         self.write_report = write_report
         self.on_event = on_event or (lambda msg: None)
+        self.on_cancel = on_cancel or (lambda: False)
         self.verbosity = max(1, min(4, int(verbosity)))
         self.assembler = ctaphid.Assembler()
         self.channels = ctaphid.ChannelAllocator()
+        self._suppressed_polls = 0
+        self._suppressed_winks = 0
+        self._polling_op: str | None = None
+
+    def _flush_suppressed(self) -> None:
+        if self._suppressed_polls or self._suppressed_winks:
+            parts = []
+            if self._suppressed_polls:
+                parts.append(f"{self._suppressed_polls} polls")
+            if self._suppressed_winks:
+                parts.append(f"{self._suppressed_winks} winks")
+            self._log(2, f"  ({', '.join(parts)} suppressed while waiting for approval)")
+            self._suppressed_polls = 0
+            self._suppressed_winks = 0
+        self._polling_op = None
 
     def _log(self, level: int, msg: str) -> None:
         if self.verbosity >= level:
@@ -137,9 +158,12 @@ class U2FServer:
                 self._send(ctaphid.encode_error(msg.cid, ctaphid.ERR_INVALID_LEN))
                 return
             cid = self.channels.allocate() if msg.cid == ctaphid.CID_BROADCAST else msg.cid
-            self._send(ctaphid.encode_init_response(msg.payload, cid))
-            self._log(1, f"INIT -> allocated CID 0x{cid:08x}")
-            self._log(2, f"  INIT nonce={msg.payload.hex()} proto=v{ctaphid.CTAPHID_PROTOCOL_VERSION} caps=0x{ctaphid.CAPABILITY_WINK:02x}")
+            caps = ctaphid.CAPABILITY_WINK
+            if self.ctap2_token is not None:
+                caps |= ctaphid.CAPABILITY_CBOR
+            self._send(ctaphid.encode_init_response(msg.payload, cid, capabilities=caps))
+            self._log(1, f"INIT -> allocated CID 0x{cid:08x} (caps=0x{caps:02x})")
+            self._log(2, f"  INIT nonce={msg.payload.hex()} proto=v{ctaphid.CTAPHID_PROTOCOL_VERSION}")
             return
 
         if msg.cmd == ctaphid.CMD_PING:
@@ -149,7 +173,10 @@ class U2FServer:
             return
 
         if msg.cmd == ctaphid.CMD_WINK:
-            self._log(1, "WINK")
+            if self.verbosity < 4 and self._polling_op is not None:
+                self._suppressed_winks += 1
+            else:
+                self._log(1, "WINK")
             self._send(ctaphid.encode_message(msg.cid, ctaphid.CMD_WINK, b""))
             return
 
@@ -158,8 +185,45 @@ class U2FServer:
             self._send(ctaphid.encode_message(msg.cid, ctaphid.CMD_LOCK, b""))
             return
 
+        if msg.cmd == ctaphid.CMD_CBOR:
+            if self.ctap2_token is None:
+                self._log(1, "CBOR probe (0x90) -> ERR_INVALID_CMD (CTAP1-only fallback)")
+                self._log(3, f"  CBOR payload={msg.payload.hex()}")
+                self._send(ctaphid.encode_error(msg.cid, ctaphid.ERR_INVALID_CMD))
+                return
+            cmd_byte = msg.payload[0] if msg.payload else -1
+            op = {
+                ctap2.CMD_GET_INFO: "GetInfo",
+                ctap2.CMD_MAKE_CREDENTIAL: "MakeCredential",
+                ctap2.CMD_GET_ASSERTION: "GetAssertion",
+                ctap2.CMD_GET_NEXT_ASSERTION: "GetNextAssertion",
+                ctap2.CMD_CLIENT_PIN: "ClientPIN",
+                ctap2.CMD_RESET: "Reset",
+            }.get(cmd_byte, f"0x{cmd_byte:02x}")
+            self._log(2, f"CTAP2 {op} ({len(msg.payload)}B)")
+            if self.verbosity >= 3 and len(msg.payload) > 1:
+                try:
+                    decoded = cbor.decode(msg.payload[1:])
+                    self._log(3, f"  RX CBOR {op}: {decoded}")
+                except cbor.CBORError:
+                    self._log(3, f"  RX CBOR raw={msg.payload.hex()}")
+            resp = self.ctap2_token.handle_cbor(msg.payload)
+            status = resp[0] if resp else 0xFF
+            packets = ctaphid.encode_message(msg.cid, ctaphid.CMD_CBOR, resp)
+            if op != "GetInfo" or self.verbosity >= 2:
+                self._log(1, f"CTAP2 {op} -> status 0x{status:02x} ({len(resp)}B, {len(packets)} pkts)")
+            if self.verbosity >= 3 and len(resp) > 1:
+                try:
+                    self._log(3, f"  TX CBOR {op}: {cbor.decode(resp[1:])}")
+                except cbor.CBORError:
+                    self._log(3, f"  TX CBOR raw={resp.hex()}")
+            self._send(packets)
+            return
+
         if msg.cmd == ctaphid.CMD_CANCEL:
-            self._log(1, "CANCEL")
+            self._flush_suppressed()
+            cancelled = self.on_cancel()
+            self._log(1, "CANCEL (pending prompt aborted)" if cancelled else "CANCEL")
             return
 
         if msg.cmd == ctaphid.CMD_MSG:
@@ -169,16 +233,32 @@ class U2FServer:
                 u2f.INS_AUTHENTICATE: f"AUTH(p1=0x{apdu.p1:02x})" if apdu else "AUTH",
                 u2f.INS_VERSION: "VERSION",
             }.get(apdu.ins, f"INS=0x{apdu.ins:02x}") if apdu else "BAD_APDU"
-            if apdu is not None:
+            is_check_only = bool(
+                apdu is not None
+                and apdu.ins == u2f.INS_AUTHENTICATE
+                and apdu.p1 == u2f.AUTH_CHECK_ONLY
+            )
+            suppress_repeat = (
+                self.verbosity < 4
+                and not is_check_only
+                and self._polling_op == op
+            )
+            if apdu is not None and not suppress_repeat:
                 self._log(3, f"  RX APDU {op}: {_format_apdu_summary(apdu)}")
             resp = self.token.handle_apdu(msg.payload)
             packets = ctaphid.encode_message(msg.cid, ctaphid.CMD_MSG, resp)
             sw = resp[-2:].hex().upper() if len(resp) >= 2 else "??"
-            if sw != "6985" or op != "REGISTER":
-                self._log(1, f"{op} -> SW {sw} ({len(resp)}B, {len(packets)} pkts)")
+            if sw == "6985" and not is_check_only:
+                if self.verbosity < 4 and self._polling_op == op:
+                    self._suppressed_polls += 1
+                else:
+                    self._polling_op = op
+                    self._log(2, f"{op} -> SW {sw} (poll waiting for UP)")
+                    self._log(3, f"  TX RESP {op}: {_format_resp_summary(apdu, resp)}")
             else:
-                self._log(2, f"{op} -> SW {sw} (poll waiting for UP)")
-            self._log(3, f"  TX RESP {op}: {_format_resp_summary(apdu, resp)}")
+                self._flush_suppressed()
+                self._log(1, f"{op} -> SW {sw} ({len(resp)}B, {len(packets)} pkts)")
+                self._log(3, f"  TX RESP {op}: {_format_resp_summary(apdu, resp)}")
             self._send(packets)
             return
 
@@ -195,38 +275,66 @@ class PendingApproval:
     response on the next poll after the user approves.
     """
 
-    def __init__(self, auto_approve: bool = False, timeout_s: float = 20.0):
+    def __init__(
+        self,
+        auto_approve: bool = False,
+        timeout_s: float = 20.0,
+        resolve_label: Callable[[bytes], str | None] | None = None,
+    ):
         self.auto_approve = auto_approve
         self.timeout_s = timeout_s
+        self.resolve_label = resolve_label or (lambda app_param: None)
         self._lock = threading.Lock()
         self._pending_key: tuple[str, bytes] | None = None
         self._status: str = "idle"  # idle | waiting | approved | denied
         self._started: float = 0.0
         self._poll_count: int = 0
+        self._cancel_evt = threading.Event()
         self._thread: threading.Thread | None = None
 
-    def _prompt_worker(self, key: tuple[str, bytes]) -> None:
+    def cancel(self) -> bool:
+        """Abort any in-flight user-presence prompt (called on CTAPHID_CANCEL)."""
+        with self._lock:
+            if self._status != "waiting":
+                return False
+            self._status = "idle"
+            self._pending_key = None
+            self._cancel_evt.set()
+            return True
+
+    def _format_target(self, app_param: bytes) -> str:
+        label = self.resolve_label(app_param)
+        app_hex = app_param.hex()
+        return f"[{label}] (app hash {app_hex})" if label else f"(app hash {app_hex})"
+
+    def _prompt_worker(self, key: tuple[str, bytes], cancel_evt: threading.Event) -> None:
         action, app_param = key
-        app_hex = app_param[:8].hex()
-        print(f"\n  >>> {action} request (app hash {app_hex}…)", flush=True)
+        print(f"\n  >>> {action} request {self._format_target(app_param)}", flush=True)
         print("      Press Enter to APPROVE, or type 'n' + Enter to deny: ",
               end="", flush=True)
+        deadline = time.monotonic() + self.timeout_s
         try:
-            ready, _, _ = select.select([sys.stdin], [], [], self.timeout_s)
-            if not ready:
-                print("\n      [TIMED OUT — denied]", flush=True)
-                with self._lock:
-                    if self._pending_key == key and self._status == "waiting":
-                        self._status = "idle"
-                        self._pending_key = None
-                return
-            answer = sys.stdin.readline().strip().lower()
-            approved = answer in ("", "y", "yes")
+            while time.monotonic() < deadline:
+                if cancel_evt.is_set():
+                    print("\n      [CANCELLED by browser]", flush=True)
+                    return
+                ready, _, _ = select.select([sys.stdin], [], [], 0.1)
+                if ready:
+                    answer = sys.stdin.readline().strip().lower()
+                    if cancel_evt.is_set():
+                        return
+                    approved = answer in ("", "y", "yes")
+                    with self._lock:
+                        if self._pending_key == key:
+                            self._status = "approved" if approved else "denied"
+                    print(f"      [{'APPROVED — sending on next poll' if approved else 'DENIED'}]",
+                          flush=True)
+                    return
+            print("\n      [TIMED OUT — denied]", flush=True)
             with self._lock:
-                if self._pending_key == key:
-                    self._status = "approved" if approved else "denied"
-            print(f"      [{'APPROVED — sending on next poll' if approved else 'DENIED'}]",
-                  flush=True)
+                if self._pending_key == key and self._status == "waiting":
+                    self._status = "idle"
+                    self._pending_key = None
         except Exception:
             with self._lock:
                 if self._pending_key == key:
@@ -235,7 +343,7 @@ class PendingApproval:
 
     def __call__(self, action: str, app_param: bytes) -> bool:
         if self.auto_approve:
-            print(f"  [AUTO-APPROVED] {action} (app {app_param[:8].hex()}…)", flush=True)
+            print(f"  [AUTO-APPROVED] {action} {self._format_target(app_param)}", flush=True)
             return True
 
         key = (action, app_param)
@@ -262,11 +370,82 @@ class PendingApproval:
             self._status = "waiting"
             self._started = now
             self._poll_count = 1
+            self._cancel_evt = threading.Event()
             self._thread = threading.Thread(
-                target=self._prompt_worker, args=(key,), daemon=True
+                target=self._prompt_worker, args=(key, self._cancel_evt), daemon=True
             )
             self._thread.start()
             return False
+
+
+class CTAP2Confirm:
+    """Blocking user-presence prompt for CTAP2 with CTAPHID_KEEPALIVE support."""
+
+    def __init__(
+        self,
+        write_report: Callable[[bytes], None],
+        get_cid: Callable[[], int | None],
+        *,
+        auto_approve: bool = False,
+        timeout_s: float = 20.0,
+    ):
+        self.write_report = write_report
+        self.get_cid = get_cid
+        self.auto_approve = auto_approve
+        self.timeout_s = timeout_s
+        self._cancel_evt = threading.Event()
+
+    def cancel(self) -> bool:
+        if not self._cancel_evt.is_set():
+            self._cancel_evt.set()
+            return True
+        return False
+
+    def __call__(self, action: str, rp_id: str, user_label: str) -> bool:
+        who = f" user={user_label!r}" if user_label else ""
+        if self.auto_approve:
+            print(f"  [AUTO-APPROVED] {action} [{rp_id}]{who}", flush=True)
+            return True
+
+        self._cancel_evt = threading.Event()
+        cancel_evt = self._cancel_evt
+        stop_ka = threading.Event()
+        cid = self.get_cid()
+
+        print(f"\n  >>> {action} [{rp_id}]{who}", flush=True)
+        print("      Press Enter to APPROVE, or type 'n' + Enter to deny: ",
+              end="", flush=True)
+
+        def keepalive_loop() -> None:
+            while not stop_ka.wait(0.1):
+                if cid is not None and not cancel_evt.is_set():
+                    try:
+                        for pkt in ctaphid.encode_keepalive(cid, ctaphid.STATUS_UPNEEDED):
+                            self.write_report(pkt)
+                    except OSError:
+                        return
+
+        ka_thread = threading.Thread(target=keepalive_loop, daemon=True)
+        ka_thread.start()
+        deadline = time.monotonic() + self.timeout_s
+        try:
+            while time.monotonic() < deadline:
+                if cancel_evt.is_set():
+                    print("\n      [CANCELLED by browser]", flush=True)
+                    return False
+                ready, _, _ = select.select([sys.stdin], [], [], 0.1)
+                if ready:
+                    answer = sys.stdin.readline().strip().lower()
+                    if cancel_evt.is_set():
+                        return False
+                    approved = answer in ("", "y", "yes")
+                    print(f"      [{'APPROVED' if approved else 'DENIED'}]", flush=True)
+                    return approved
+            print("\n      [TIMED OUT — denied]", flush=True)
+            return False
+        finally:
+            stop_ka.set()
+            ka_thread.join(timeout=0.5)
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -287,6 +466,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         return 1
 
     write_lock = threading.Lock()
+    active_cid: list[int | None] = [None]
 
     def write_report(pkt: bytes) -> None:
         with write_lock:
@@ -295,14 +475,51 @@ def cmd_run(args: argparse.Namespace) -> int:
     def on_event(msg: str) -> None:
         print(f"  {time.strftime('%H:%M:%S')}  {msg}", flush=True)
 
-    confirm = PendingApproval(auto_approve=args.auto_approve, timeout_s=args.timeout)
-    token = u2f.U2FToken.from_directory(args.state_dir, confirm=confirm)
-    server = U2FServer(token, write_report, on_event=on_event, verbosity=args.verbosity)
+    store = u2f.StateStore(args.state_dir)
+    confirm = PendingApproval(
+        auto_approve=args.auto_approve,
+        timeout_s=args.timeout,
+        resolve_label=store.label_for,
+    )
+    ctap2_confirm = CTAP2Confirm(
+        write_report,
+        lambda: active_cid[0],
+        auto_approve=args.auto_approve,
+        timeout_s=args.timeout,
+    )
+    token = u2f.U2FToken(store=store, confirm=confirm)
+    ctap2_token = (
+        None
+        if args.ctap1_only
+        else ctap2.CTAP2Token(store=store, confirm=ctap2_confirm, internal_uv=args.internal_uv)
+    )
 
-    print(f"ZeroFlip U2F key listening on {device} (state: {args.state_dir}, verbosity: {args.verbosity}).")
+    def on_cancel() -> bool:
+        c1 = confirm.cancel()
+        c2 = ctap2_confirm.cancel()
+        return c1 or c2
+
+    server = U2FServer(
+        token,
+        write_report,
+        ctap2_token=ctap2_token,
+        on_event=on_event,
+        on_cancel=on_cancel,
+        verbosity=args.verbosity,
+    )
+
+    mode = "U2F/CTAP1 only" if args.ctap1_only else "FIDO2/CTAP2 + U2F/CTAP1"
+    if args.internal_uv and not args.ctap1_only:
+        mode += ", internal-uv dev mode"
+    print(f"ZeroFlip security key ({mode}) on {device} (state: {args.state_dir}, verbosity: {args.verbosity}).")
     print("DEV/LEARNING KEY ONLY — keys are stored on the SD card.")
-    print("Open https://demo.yubico.com or https://webauthn.io to test. Ctrl-C to stop.\n",
+    print("Open https://webauthn.io or https://demo.yubico.com to test. Ctrl-C to stop.\n",
           flush=True)
+
+    # Run slow CTAP2 requests (waiting on UP) on a worker thread so this loop
+    # stays free to receive CTAPHID_CANCEL from the browser.
+    worker_lock = threading.Lock()
+    in_flight: list[threading.Thread] = []
 
     try:
         while True:
@@ -317,7 +534,27 @@ def cmd_run(args: argparse.Namespace) -> int:
             report = os.read(fd, ctaphid.PACKET_SIZE)
             if not report:
                 continue
-            server.handle_report(report, now=now)
+            if len(report) >= 4:
+                cid = struct.unpack_from(">I", report, 0)[0]
+                if cid != ctaphid.CID_BROADCAST:
+                    active_cid[0] = cid
+            if server.verbosity >= 4:
+                on_event(f"RX[{len(report)}B] {report.hex(' ')}")
+            res = server.assembler.feed(report, now=now)
+            if res is None:
+                continue
+            if isinstance(res, ctaphid.FrameError):
+                server._log(2, f"FRAME_ERR cid=0x{res.cid:08x} code=0x{res.code:02x}")
+                server._send(ctaphid.encode_error(res.cid, res.code))
+                continue
+            if res.cmd == ctaphid.CMD_CBOR and ctap2_token is not None:
+                with worker_lock:
+                    in_flight[:] = [t for t in in_flight if t.is_alive()]
+                    t = threading.Thread(target=server.dispatch, args=(res,), daemon=True)
+                    in_flight.append(t)
+                    t.start()
+            else:
+                server.dispatch(res)
     except KeyboardInterrupt:
         print("\nStopped.")
     finally:
@@ -336,7 +573,8 @@ def cmd_status(args: argparse.Namespace) -> int:
     state_file = os.path.join(args.state_dir, "u2f_state.json")
     if os.path.exists(state_file):
         store = u2f.StateStore(args.state_dir)
-        print(f"  State       : {state_file} (counter={store.counter})")
+        pin_state = f"set (retries={store.pin_retries})" if store.pin_hash else "not set"
+        print(f"  State       : {state_file} (counter={store.counter}, PIN={pin_state})")
     else:
         print(f"  State       : not created yet (created on first run in {args.state_dir})")
     try:
@@ -444,6 +682,17 @@ def cmd_keys(args: argparse.Namespace) -> int:
         return 0
 
     store = u2f.StateStore(args.state_dir)
+    if args.label is not None:
+        target, new_label = args.label
+        updated = store.set_label(target, new_label)
+        if not updated:
+            print(f"No recorded credential matches {target!r}.", file=sys.stderr)
+            return 1
+        if new_label.strip():
+            print(f"Labelled {updated} credential(s) as {new_label.strip()!r}.\n")
+        else:
+            print(f"Cleared label on {updated} credential(s).\n")
+
     cert = x509.load_der_x509_certificate(store.attestation_cert_der)
     fp = hashlib.sha256(store.attestation_cert_der).hexdigest()
     fp_fmt = ":".join(fp[i:i + 2] for i in range(0, len(fp), 2))
@@ -452,16 +701,32 @@ def cmd_keys(args: argparse.Namespace) -> int:
     print(f"  State file  : {state_file}")
     print(f"  Attestation : {subject}")
     print(f"  Cert SHA256 : {fp_fmt}")
+    pin_state = f"set (retries remaining: {store.pin_retries})" if store.pin_hash else "not set"
     print(f"  Counter     : {store.counter}")
+    print(f"  Client PIN  : {pin_state}")
     print(f"  Key model   : stateless P-256 derived from master key (no private keys listed)")
     print()
 
+    if store.resident_keys:
+        print(f"  {len(store.resident_keys)} passkey(s) (CTAP2 resident credentials):")
+        for idx, entry in enumerate(store.resident_keys, 1):
+            print(f"\n  [P{idx}]")
+            print(f"    RP ID      : {entry.get('rp_id')}")
+            if entry.get("user_name") or entry.get("user_display_name"):
+                print(f"    User       : {entry.get('user_name') or entry.get('user_display_name')}")
+            print(f"    Cred ID    : {entry.get('cred_id', '')}")
+            print(f"    Uses       : {int(entry.get('auth_count', 0))}")
+            print(f"    Registered : {entry.get('created_at') or '(unknown)'}")
+            print(f"    Last used  : {entry.get('last_used') or '-'}")
+        print()
+
     if not store.registrations:
-        print("  No recorded registrations yet.")
-        print("  (Keys registered before tracking was added appear here on next use.)")
+        if not store.resident_keys:
+            print("  No recorded registrations yet.")
+            print("  (Keys registered before tracking was added appear here on next use.)")
         return 0
 
-    print(f"  {len(store.registrations)} recorded credential(s):")
+    print(f"  {len(store.registrations)} U2F / non-resident credential(s):")
     for idx, entry in enumerate(store.registrations, 1):
         app_full = str(entry.get("app_hash", ""))
         kh_prefix = str(entry.get("kh_prefix", ""))
@@ -469,6 +734,8 @@ def cmd_keys(args: argparse.Namespace) -> int:
         created = entry.get("created_at") or "(prior)"
         last_used = entry.get("last_used") or "-"
         print(f"\n  [{idx}]")
+        if entry.get("label"):
+            print(f"    Label      : {entry['label']}")
         print(f"    App hash   : {app_full}")
         print(f"    KH prefix  : {kh_prefix}")
         print(f"    Uses       : {uses}")
@@ -500,6 +767,10 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--timeout", type=float, default=20.0)
     run.add_argument("-v", "--verbosity", type=int, choices=(1, 2, 3, 4), default=1,
                      help="1=summary, 2=+polls/cmds, 3=+decoded APDUs, 4=+raw 64B HID hex")
+    run.add_argument("--ctap1-only", action="store_true",
+                     help="disable FIDO2/CTAP2 and advertise U2F/CTAP1 only")
+    run.add_argument("--internal-uv", action="store_true",
+                     help="dev/test only: advertise built-in uv=true for browsers/webviews without a PIN dialog")
     run.set_defaults(func=cmd_run)
 
     status = subs.add_parser("status", help="show UDC, gadget, and state status")
@@ -512,6 +783,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     keys = subs.add_parser("keys", help="view dev key metadata and saved registrations")
     keys.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
+    keys.add_argument(
+        "--label",
+        nargs=2,
+        metavar=("INDEX_OR_HASH", "LABEL"),
+        default=None,
+        help="set (or clear with '') a friendly label for a saved credential",
+    )
     keys.set_defaults(func=cmd_keys)
 
     reset = subs.add_parser("reset-state", help="delete master key and counter")

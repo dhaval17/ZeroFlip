@@ -103,6 +103,24 @@ u2f_run_key() {
   zf_pause
 }
 
+u2f_view_keys() {
+  local d="$ZF_ROOT/u2f" idx label
+  echo
+  ( cd "$d" && python3 zeroflip_u2f.py keys ) || {
+    zf_err "Could not read saved keys."
+    zf_pause
+    return 0
+  }
+  echo
+  idx="$(zf_ask "Label credential # or hash prefix (Enter to go back):" "")" || return 0
+  if [[ -n $idx ]]; then
+    label="$(zf_ask "Friendly label (blank clears it):" "")" || return 0
+    ( cd "$d" && python3 zeroflip_u2f.py keys --label "$idx" "$label" ) ||
+      zf_err "Could not update label."
+    zf_pause
+  fi
+}
+
 u2f_reset_state() {
   local d="$ZF_ROOT/u2f"
   echo
@@ -145,8 +163,7 @@ MENU
       3) u2f_start_gadget ;;
       4) u2f_run_key ;;
       5) u2f_stop_gadget ;;
-      6) echo; ( cd "$d" && python3 zeroflip_u2f.py keys ) ||
-           zf_err "Could not read saved keys."; zf_pause ;;
+      6) u2f_view_keys ;;
       7) u2f_reset_state ;;
       8) echo; ( cd "$d" && python3 -m unittest discover -s tests ) ||
            zf_err "Tests failed."; zf_pause ;;

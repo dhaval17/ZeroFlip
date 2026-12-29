@@ -149,6 +149,30 @@ class U2FTokenTests(unittest.TestCase):
             self.assertIn("CN=ZeroFlip U2F Dev Key", out)
             self.assertIn("Uses       : 2", out)
 
+            # Friendly label can be set by index and resolves in label_for().
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                self.assertEqual(
+                    zu.main(["keys", "--state-dir", tmp, "--label", "1", "demo.yubico.com"]),
+                    0,
+                )
+            self.assertIn("Label      : demo.yubico.com", buf.getvalue())
+            reloaded = u2f.StateStore(tmp)
+            self.assertEqual(reloaded.label_for(app), "demo.yubico.com")
+
+            # Missing target fails cleanly, and blank label clears it.
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    zu.main(["keys", "--state-dir", tmp, "--label", "99", "nope"]),
+                    1,
+                )
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(
+                    zu.main(["keys", "--state-dir", tmp, "--label", "1", ""]),
+                    0,
+                )
+            self.assertIsNone(u2f.StateStore(tmp).label_for(app))
+
     def test_keys_empty_state_dir_is_clean(self):
         with tempfile.TemporaryDirectory() as tmp:
             buf = io.StringIO()
@@ -189,6 +213,58 @@ class U2FTokenTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             with contextlib.redirect_stderr(io.StringIO()):
                 zu.build_parser().parse_args(["run", "--verbosity", "5"])
+
+    def test_cbor_probe_label_and_poll_suppression_and_cancel(self):
+        import ctaphid
+
+        logs = []
+        state = {"ok": False, "cancelled": False}
+
+        def on_cancel():
+            state["cancelled"] = True
+            return True
+
+        token = u2f.U2FToken(confirm=lambda a, p: state["ok"])
+        srv = zu.U2FServer(token, lambda pkt: None, on_event=logs.append,
+                           on_cancel=on_cancel, verbosity=2)
+
+        # 1. CBOR probe (0x90) is clearly labelled instead of UNKNOWN.
+        for pkt in ctaphid.encode_message(1, ctaphid.CMD_CBOR, b"\x04"):
+            srv.handle_report(pkt)
+        self.assertTrue(any("CBOR probe (0x90)" in line for line in logs))
+        self.assertFalse(any("UNKNOWN" in line for line in logs))
+
+        # 2. Repeated 6985 polls and WINKs are collapsed until approval.
+        apdu = b"\x00\x01\x00\x00\x00\x00\x40" + (b"\x11" * 32) + (b"\x22" * 32) + b"\x00\x00"
+        for _ in range(4):
+            for pkt in ctaphid.encode_message(1, ctaphid.CMD_MSG, apdu):
+                srv.handle_report(pkt)
+            for pkt in ctaphid.encode_message(1, ctaphid.CMD_WINK, b""):
+                srv.handle_report(pkt)
+        state["ok"] = True
+        for pkt in ctaphid.encode_message(1, ctaphid.CMD_MSG, apdu):
+            srv.handle_report(pkt)
+        joined = "\n".join(logs)
+        self.assertIn("3 polls, 4 winks suppressed", joined)
+        self.assertIn("REGISTER -> SW 9000", joined)
+
+        # 3. CANCEL invokes on_cancel callback and logs clearly.
+        for pkt in ctaphid.encode_message(1, ctaphid.CMD_CANCEL, b""):
+            srv.handle_report(pkt)
+        self.assertTrue(state["cancelled"])
+        self.assertTrue(any("pending prompt aborted" in line for line in logs))
+
+    def test_pending_approval_cancel_resets_waiting_state(self):
+        pa = zu.PendingApproval(auto_approve=False, timeout_s=5.0)
+        self.assertFalse(pa.cancel())
+        with pa._lock:
+            pa._pending_key = ("REGISTER", b"\x01" * 32)
+            pa._status = "waiting"
+            pa._started = 1e12
+        self.assertTrue(pa.cancel())
+        self.assertTrue(pa._cancel_evt.is_set())
+        self.assertIsNone(pa._pending_key)
+        self.assertEqual(pa._status, "idle")
 
     def test_cli_self_test_passes(self):
         buf = io.StringIO()

@@ -150,7 +150,10 @@ class StateStore:
         self.attestation_key: ec.EllipticCurvePrivateKey | None = None
         self.attestation_cert_der: bytes = b""
         self.counter: int = 0
+        self.pin_hash: str | None = None
+        self.pin_retries: int = 8
         self.registrations: list[dict[str, object]] = []
+        self.resident_keys: list[dict[str, object]] = []
         self.load_or_create()
 
     def load_or_create(self) -> None:
@@ -162,14 +165,20 @@ class StateStore:
             self.attestation_key = serialization.load_pem_private_key(att_pem, password=None)
             self.attestation_cert_der = bytes.fromhex(raw["attestation_cert_der"])
             self.counter = int(raw["counter"])
+            self.pin_hash = raw.get("pin_hash") or None
+            self.pin_retries = int(raw.get("pin_retries", 8))
             self.registrations = list(raw.get("registrations", []))
+            self.resident_keys = list(raw.get("resident_keys", []))
             return
 
         os.makedirs(self.directory, exist_ok=True)
         self.master_key = secrets.token_bytes(32)
         self.attestation_key, self.attestation_cert_der = generate_attestation()
         self.counter = 0
+        self.pin_hash = None
+        self.pin_retries = 8
         self.registrations = []
+        self.resident_keys = []
         self.save()
 
     def save(self) -> None:
@@ -185,7 +194,10 @@ class StateStore:
             "attestation_key_pem": att_pem,
             "attestation_cert_der": self.attestation_cert_der.hex(),
             "counter": self.counter,
+            "pin_hash": self.pin_hash,
+            "pin_retries": self.pin_retries,
             "registrations": self.registrations,
+            "resident_keys": self.resident_keys,
         }
         tmp = self.state_path + ".tmp"
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -208,18 +220,23 @@ class StateStore:
     def _now_iso(self) -> str:
         return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-    def record_registration(self, app_param: bytes, key_handle: bytes) -> None:
+    def record_registration(
+        self, app_param: bytes, key_handle: bytes, *, label: str | None = None
+    ) -> None:
         """Record non-secret metadata for a newly registered credential."""
         app_hash = app_param.hex()
         kh_prefix = key_handle[:8].hex()
         ts = self._now_iso()
-        self.registrations.append({
+        entry: dict[str, object] = {
             "app_hash": app_hash,
             "kh_prefix": kh_prefix,
             "created_at": ts,
             "last_used": None,
             "auth_count": 0,
-        })
+        }
+        if label:
+            entry["label"] = label
+        self.registrations.append(entry)
         self.save()
 
     def record_authentication(self, app_param: bytes, key_handle: bytes) -> None:
@@ -242,6 +259,86 @@ class StateStore:
             "auth_count": 1,
         })
         self.save()
+
+    def label_for(self, app_param: bytes) -> str | None:
+        """Return the first saved friendly label matching *app_param*, if any."""
+        app_hash = app_param.hex()
+        for entry in self.registrations:
+            if entry.get("app_hash") == app_hash and entry.get("label"):
+                return str(entry["label"])
+        return None
+
+    def set_label(self, target: str, label: str) -> int:
+        """Attach (or clear with '') a friendly label by 1-based index or app hash.
+
+        Returns the number of matching registrations updated.
+        """
+        cleaned = label.strip() or None
+        updated = 0
+        if target.isdigit():
+            idx = int(target)
+            if 1 <= idx <= len(self.registrations):
+                if cleaned is None:
+                    self.registrations[idx - 1].pop("label", None)
+                else:
+                    self.registrations[idx - 1]["label"] = cleaned
+                updated = 1
+        else:
+            needle = target.lower()
+            for entry in self.registrations:
+                if str(entry.get("app_hash", "")).lower().startswith(needle):
+                    if cleaned is None:
+                        entry.pop("label", None)
+                    else:
+                        entry["label"] = cleaned
+                    updated += 1
+        if updated:
+            self.save()
+        return updated
+
+    # -- CTAP2 resident keys (passkeys) --------------------------------------
+    def resident_for_rp(self, rp_id: str) -> list[dict[str, object]]:
+        return [e for e in self.resident_keys if e.get("rp_id") == rp_id]
+
+    def upsert_resident_key(
+        self,
+        *,
+        rp_id: str,
+        rp_name: str,
+        user_id: bytes,
+        user_name: str,
+        user_display_name: str,
+        cred_id: bytes,
+    ) -> None:
+        """Store a CTAP2 discoverable credential (replacing same rp_id + user_id)."""
+        uid_hex = user_id.hex()
+        ts = self._now_iso()
+        self.resident_keys = [
+            e for e in self.resident_keys
+            if not (e.get("rp_id") == rp_id and e.get("user_id") == uid_hex)
+        ]
+        self.resident_keys.append({
+            "rp_id": rp_id,
+            "rp_name": rp_name,
+            "user_id": uid_hex,
+            "user_name": user_name,
+            "user_display_name": user_display_name,
+            "cred_id": cred_id.hex(),
+            "created_at": ts,
+            "last_used": None,
+            "auth_count": 0,
+        })
+        self.save()
+
+    def record_resident_authentication(self, cred_id: bytes) -> None:
+        cred_hex = cred_id.hex()
+        ts = self._now_iso()
+        for entry in self.resident_keys:
+            if entry.get("cred_id") == cred_hex:
+                entry["auth_count"] = int(entry.get("auth_count", 0)) + 1
+                entry["last_used"] = ts
+                self.save()
+                return
 
 
 class U2FToken:
