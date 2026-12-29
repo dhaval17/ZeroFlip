@@ -230,7 +230,7 @@ Uses the pure-Python `si512` driver vendored from `hw147c-si512-rpi` (`smbus2`,
 optional `spidev` for SPI). See [`nfc/README.md`](nfc/README.md) for setup and
 the `0x28` vs `0x24` PN532 distinction.
 
-## U2F (FIDO Security Key)
+## U2F / FIDO2 (Security Key)
 
 | Part | Role |
 | --- | --- |
@@ -238,5 +238,33 @@ the `0x28` vs `0x24` PN532 distinction.
 
 No added components — uses the Pi Zero 2 W's USB OTG port in peripheral mode
 (same boot setting as BadUSB; mutually exclusive with host mode) and Python's
-`cryptography` library. Dev/learning key only: keys live on the SD card, not a
-secure element. See [`u2f/README.md`](u2f/README.md).
+`cryptography` library. Supports FIDO2 / CTAP2.0 passkeys (resident keys,
+ClientPIN Protocol 1) and classic U2F / CTAP1. Dev/learning key only: keys live
+on the SD card, not a secure element. See [`u2f/README.md`](u2f/README.md).
+
+## 2.4 GHz (nRF24L01+ PA+LNA)
+
+| Part | Role |
+| --- | --- |
+| nRF24L01+ PA+LNA module (with SMA antenna) | 2.4 GHz ISM transceiver on SPI0 for passive `RPD` spectrum scanning and ESB listening |
+| *(recommended)* 10–100 µF electrolytic capacitor | Placed across `VCC` (+) and `GND` (−) on the module to smooth current spikes (optional for initial SPI checks / passive RX on Pi 3 B+) |
+| Short female-to-female jumper wires (< 10–15 cm) | SPI0 + `CE` connection to the 40-pin J8 header |
+
+![nRF24L01+ PA+LNA to Raspberry Pi 3 B+ SPI0 wiring diagram](docs/images/nrf24-spi-wiring.png)
+
+**Wiring (pins 17–24 — identical on Pi 3 B+ and Pi Zero 2 W):**
+
+- `1: GND` (square pad) → pin 20 (or 25)
+- `2: VCC` → pin 17 (**3.3 V ONLY — never 5 V**)
+- `3: CE` → pin 22 (`GPIO25`)
+- `4: CSN` → pin 24 (`GPIO8` / `CE0`, `/dev/spidev0.0`)
+- `5: SCK` → pin 23 (`GPIO11` / `SCLK`)
+- `6: MOSI` → pin 19 (`GPIO10` / `MOSI`)
+- `7: MISO` → pin 21 (`GPIO9` / `MISO`)
+- `8: IRQ` *(optional)* → pin 18 (`GPIO24`, left unconnected for polling)
+
+**Hardware-verified on Raspberry Pi 3 Model B+ Rev 1.3** (the Pi Zero 2 W
+uses the same J8 header once soldered). Screw on the **SMA antenna** before any
+future transmit tests. Leaves `GPIO2`/`3` (NFC I2C), `GPIO14`/`15` (RFID
+UART), and `GPIO17`/`18` (IR) free. See [`nrf24/README.md`](nrf24/README.md)
+for usage and the passive-only scope.

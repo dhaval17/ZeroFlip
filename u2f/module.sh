@@ -135,7 +135,7 @@ u2f_menu() {
   local d="$ZF_ROOT/u2f" choice
   while true; do
     zf_banner
-    zf_title "U2F - FIDO CTAP1 security key (verbosity: $(u2f_get_verbosity))"
+    zf_title "U2F / FIDO2 - CTAP2.0 passkeys & CTAP1 security key (verbosity: $(u2f_get_verbosity))"
     if ! u2f_udc_present; then
       zf_warn "USB port is in host mode (no /sys/class/udc) — option 1 switches it."
       echo
@@ -147,7 +147,7 @@ u2f_menu() {
    1)  Enable USB gadget mode          (one-time; reboots — same as BadUSB)
    2)  Status
    3)  Start U2F gadget                (replaces keyboard gadget on /dev/hidg0)
-   4)  Run U2F security key            (approve requests here in CLI)
+   4)  Run U2F / FIDO2 security key    (approve requests here in CLI)
    5)  Stop U2F gadget
    6)  View saved keys                 (metadata & registrations)
    7)  Reset master key & counter
@@ -174,4 +174,4 @@ MENU
   done
 }
 
-zf_register 40 "U2F" "FIDO U2F (CTAP1) dev security key over USB" u2f_menu
+zf_register 40 "U2F" "FIDO2/CTAP2.0 passkeys & U2F (CTAP1) security key over USB" u2f_menu

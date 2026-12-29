@@ -135,6 +135,23 @@ tests. Verified end-to-end over physical `/dev/hidraw` and on
 - **Still to do:** optional GPIO button for user presence, and optional CTAP2
   (CBOR / passkeys / resident keys) on top of `ctaphid.py`.
 
+## 2.4 GHz radio (nRF24L01+ PA+LNA)
+
+**Shipped & hardware-verified on Pi 3 B+ Rev 1.3** — see
+[`nrf24/`](nrf24/README.md). SPI0 register probe (`nRF24L01+` confirmed),
+126-channel `RPD` spectrum scanner (one-shot + compact 32-row cumulative
+`--watch` + `--csv`), passive ESB `listen` (`EN_AA=0`), bounded ESB `tx` test
+with brownout check (`0` brownouts at `max` power with 100 µF cap), and
+`peer-test` verified two-way over the air against the ProMicro nRF52840
+running [`nrf24/esb_bridge/esb_bridge.ino`](nrf24/esb_bridge/esb_bridge.ino).
+
+Still to do:
+
+- **Verify on the Pi Zero 2 W** once its 40-pin header is soldered (same pins
+  17–24).
+- **Optional:** scrolling time-vs-frequency waterfall, `best-channel`
+  recommender, and saved CSV captures.
+
 ## Smaller items
 
 - Test the `windows` BadUSB target profile and adjust its `DELAY` values if needed.

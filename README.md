@@ -41,6 +41,9 @@ itself to the menu:
 - [U2F](u2f/) — software FIDO2 (CTAP2.0 passkeys, resident keys, ClientPIN
   Protocol 1) + U2F (CTAP1) dev security key over USB HID (learning/dev only —
   keys live on the SD card).
+- [2.4 GHz](nrf24/) — 2.4 GHz spectrum scanner (`RPD`, 126 channels, live
+  cumulative watch view), passive Enhanced ShockBurst (ESB) listener, bounded
+  `tx` test, and optional ProMicro nRF52840 two-way ESB peer bridge.
 
 Each module's folder has a README of its own covering how it works and what it
 cannot do.
@@ -60,6 +63,7 @@ Modules that ship and appear in the menu.
 | 125 kHz RFID: read and save EM4100 cards | RDM6300 module on the serial port | pyserial |
 | NFC (13.56 MHz ISO 14443A, MIFARE Classic, NTAG, EMV) | HW-147C (`Si512`) module over I2C (`0x28`) | vendored pure-Python `si512` driver (`smbus2`) |
 | U2F / FIDO2 security key (CTAP2.0 passkeys + CTAP1) | Micro-USB data port in gadget mode | `dwc2` + `libcomposite` FIDO HID (`0xF1D0`), canonical CBOR, `cryptography` |
+| 2.4 GHz radio (spectrum scan, ESB listen & bounded TX test) | nRF24L01+ PA+LNA module on SPI0 (`GPIO25` CE) + optional ProMicro nRF52840 peer | `spidev`, `libgpiod` v2 (`RPD`, `EN_AA=0` RX, `EN_DPL=1` TX, `esb_bridge.ino`) |
 | Following a Bluetooth LE connection | nRF52840 board running nRF Sniffer firmware | SLIP serial protocol; decodes `CONNECT_IND`, `SCAN_REQ`, channel/RSSI and unencrypted LL/L2CAP/ATT/SMP payloads |
 
 Four caveats worth knowing before counting on any of it:
@@ -85,7 +89,6 @@ Four caveats worth knowing before counting on any of it:
 | Flipper Zero feature | ZeroFlip hardware | Linux / software route |
 | --- | --- | --- |
 | Sub-GHz radio (300–928 MHz) | CC1101 module on SPI | spidev, custom driver |
-| 2.4 GHz radio (spectrum scan, ShockBurst / proprietary links, non-BLE peripherals) | nRF24L01+ PA+LNA module on SPI (3.3 V with decoupling cap) | spidev, custom driver |
 | 125 kHz RFID: other card types (HID Prox and others), writing, emulating | A 125 kHz front end that can also transmit, and T5577 cards to write to | custom driver |
 | NFC: genuine PN532 boards, writing, emulation | PN532 (`0x24`) or HW-147C (`Si512`) write support | libnfc / `si512` |
 

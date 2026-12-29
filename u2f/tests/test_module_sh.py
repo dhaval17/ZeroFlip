@@ -30,7 +30,7 @@ class U2FShellTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(
             proc.stdout.strip(),
-            "40|U2F|FIDO U2F (CTAP1) dev security key over USB|u2f_menu",
+            "40|U2F|FIDO2/CTAP2.0 passkeys & U2F (CTAP1) security key over USB|u2f_menu",
         )
 
 
