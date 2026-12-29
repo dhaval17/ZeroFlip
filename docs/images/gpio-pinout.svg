@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 670" width="880" height="670" role="img" aria-label="Raspberry Pi 40-pin header pinout with the pins ZeroFlip uses highlighted">
   <title>Raspberry Pi 40-pin header — pins used by ZeroFlip</title>
-  <desc>The J8 header, odd pins on the left and even on the right. ZeroFlip uses pin 1 (3V3) for the IR receiver, pin 2 (5V) for the IR LED, pin 6 as common ground, pin 11 (GPIO17) for IR receive and pin 12 (GPIO18) for IR transmit. The RFID reader takes pin 4 (5V), pin 9 (ground) and pin 10 (GPIO15); its serial port also claims pin 8 (GPIO14), which stays unconnected.</desc>
+  <desc>The J8 header, odd pins on the left and even on the right. ZeroFlip uses pin 1 (3V3) for the IR receiver and NFC module, pin 2 (5V) for the IR LED, pin 3 (GPIO2) and pin 5 (GPIO3) for NFC I2C (HW-147C Si512 at 0x28), pin 6 as common ground, pin 11 (GPIO17) for IR receive and pin 12 (GPIO18) for IR transmit. The RFID reader takes pin 4 (5V), pin 9 (ground) and pin 10 (GPIO15); its serial port also claims pin 8 (GPIO14), which stays unconnected. The nRF24L01+ PA+LNA 2.4 GHz radio takes pin 17 (3V3), pin 19 (GPIO10 MOSI), pin 20 (ground), pin 21 (GPIO9 MISO), pin 22 (GPIO25 CE), pin 23 (GPIO11 SCLK) and pin 24 (GPIO8 CE0 CSN).</desc>
   <rect width="880" height="670" fill="#ffffff"/>
   <g font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" fill="#1f2328">
     <text x="30" y="40" font-size="17" font-weight="700">Raspberry Pi 40-pin header (J8)</text>
@@ -10,23 +10,27 @@
     <circle cx="374" cy="116.0" r="8.5" fill="#cf222e"/>
     <text x="374" y="119.6" font-size="10" font-weight="700" text-anchor="middle" fill="#ffffff">1</text>
     <text x="344" y="120.0" font-size="12" font-weight="700" text-anchor="end" fill="#1f2328">3V3</text>
-    <text x="36" y="120.0" font-size="11.5" font-style="italic" text-anchor="start" fill="#9a6700">IR receiver VCC</text>
+    <text x="36" y="120.0" font-size="11.5" font-style="italic" text-anchor="start" fill="#9a6700">IR receiver / NFC VCC</text>
     <rect x="454" y="105" width="396" height="22" rx="4" fill="#fff8c5"/>
     <circle cx="466" cy="116.0" r="8.5" fill="#bf8700"/>
     <text x="466" y="119.6" font-size="10" font-weight="700" text-anchor="middle" fill="#ffffff">2</text>
     <text x="496" y="120.0" font-size="12" font-weight="700" text-anchor="start" fill="#1f2328">5V</text>
     <text x="844" y="120.0" font-size="11.5" font-style="italic" text-anchor="end" fill="#9a6700">IR LED supply</text>
+    <rect x="30" y="129" width="356" height="22" rx="4" fill="#fff8c5"/>
     <circle cx="374" cy="140.0" r="8.5" fill="#6e7781"/>
     <text x="374" y="143.6" font-size="10" font-weight="700" text-anchor="middle" fill="#ffffff">3</text>
-    <text x="344" y="144.0" font-size="12" font-weight="400" text-anchor="end" fill="#424a53">GPIO2  SDA1</text>
+    <text x="344" y="144.0" font-size="12" font-weight="700" text-anchor="end" fill="#1f2328">GPIO2  SDA1</text>
+    <text x="36" y="144.0" font-size="11.5" font-style="italic" text-anchor="start" fill="#9a6700">NFC SDA (I2C 0x28)</text>
     <rect x="454" y="129" width="396" height="22" rx="4" fill="#fff8c5"/>
     <circle cx="466" cy="140.0" r="8.5" fill="#bf8700"/>
     <text x="466" y="143.6" font-size="10" font-weight="700" text-anchor="middle" fill="#ffffff">4</text>
     <text x="496" y="144.0" font-size="12" font-weight="700" text-anchor="start" fill="#1f2328">5V</text>
     <text x="844" y="144.0" font-size="11.5" font-style="italic" text-anchor="end" fill="#9a6700">RFID reader 5V</text>
+    <rect x="30" y="153" width="356" height="22" rx="4" fill="#fff8c5"/>
     <circle cx="374" cy="164.0" r="8.5" fill="#6e7781"/>
     <text x="374" y="167.6" font-size="10" font-weight="700" text-anchor="middle" fill="#ffffff">5</text>
-    <text x="344" y="168.0" font-size="12" font-weight="400" text-anchor="end" fill="#424a53">GPIO3  SCL1</text>
+    <text x="344" y="168.0" font-size="12" font-weight="700" text-anchor="end" fill="#1f2328">GPIO3  SCL1</text>
+    <text x="36" y="168.0" font-size="11.5" font-style="italic" text-anchor="start" fill="#9a6700">NFC SCL (I2C 0x28)</text>
     <rect x="454" y="153" width="396" height="22" rx="4" fill="#fff8c5"/>
     <circle cx="466" cy="164.0" r="8.5" fill="#1f2328"/>
     <text x="466" y="167.6" font-size="10" font-weight="700" text-anchor="middle" fill="#ffffff">6</text>
@@ -72,30 +76,44 @@
     <circle cx="466" cy="284.0" r="8.5" fill="#6e7781"/>
     <text x="466" y="287.6" font-size="10" font-weight="700" text-anchor="middle" fill="#ffffff">16</text>
     <text x="496" y="288.0" font-size="12" font-weight="400" text-anchor="start" fill="#424a53">GPIO23</text>
+    <rect x="30" y="297" width="356" height="22" rx="4" fill="#fff8c5"/>
     <circle cx="374" cy="308.0" r="8.5" fill="#cf222e"/>
     <text x="374" y="311.6" font-size="10" font-weight="700" text-anchor="middle" fill="#ffffff">17</text>
-    <text x="344" y="312.0" font-size="12" font-weight="400" text-anchor="end" fill="#1f2328">3V3</text>
+    <text x="344" y="312.0" font-size="12" font-weight="700" text-anchor="end" fill="#1f2328">3V3</text>
+    <text x="36" y="312.0" font-size="11.5" font-style="italic" text-anchor="start" fill="#9a6700">nRF24 VCC (3.3V only)</text>
     <circle cx="466" cy="308.0" r="8.5" fill="#6e7781"/>
     <text x="466" y="311.6" font-size="10" font-weight="700" text-anchor="middle" fill="#ffffff">18</text>
     <text x="496" y="312.0" font-size="12" font-weight="400" text-anchor="start" fill="#424a53">GPIO24</text>
+    <rect x="30" y="321" width="356" height="22" rx="4" fill="#fff8c5"/>
     <circle cx="374" cy="332.0" r="8.5" fill="#6e7781"/>
     <text x="374" y="335.6" font-size="10" font-weight="700" text-anchor="middle" fill="#ffffff">19</text>
-    <text x="344" y="336.0" font-size="12" font-weight="400" text-anchor="end" fill="#424a53">GPIO10  MOSI</text>
+    <text x="344" y="336.0" font-size="12" font-weight="700" text-anchor="end" fill="#1f2328">GPIO10  MOSI</text>
+    <text x="36" y="336.0" font-size="11.5" font-style="italic" text-anchor="start" fill="#9a6700">nRF24 MOSI (SPI0)</text>
+    <rect x="454" y="321" width="396" height="22" rx="4" fill="#fff8c5"/>
     <circle cx="466" cy="332.0" r="8.5" fill="#1f2328"/>
     <text x="466" y="335.6" font-size="10" font-weight="700" text-anchor="middle" fill="#ffffff">20</text>
-    <text x="496" y="336.0" font-size="12" font-weight="400" text-anchor="start" fill="#1f2328">GND</text>
+    <text x="496" y="336.0" font-size="12" font-weight="700" text-anchor="start" fill="#1f2328">GND</text>
+    <text x="844" y="336.0" font-size="11.5" font-style="italic" text-anchor="end" fill="#9a6700">nRF24 ground</text>
+    <rect x="30" y="345" width="356" height="22" rx="4" fill="#fff8c5"/>
     <circle cx="374" cy="356.0" r="8.5" fill="#6e7781"/>
     <text x="374" y="359.6" font-size="10" font-weight="700" text-anchor="middle" fill="#ffffff">21</text>
-    <text x="344" y="360.0" font-size="12" font-weight="400" text-anchor="end" fill="#424a53">GPIO9  MISO</text>
+    <text x="344" y="360.0" font-size="12" font-weight="700" text-anchor="end" fill="#1f2328">GPIO9  MISO</text>
+    <text x="36" y="360.0" font-size="11.5" font-style="italic" text-anchor="start" fill="#9a6700">nRF24 MISO (SPI0)</text>
+    <rect x="454" y="345" width="396" height="22" rx="4" fill="#fff8c5"/>
     <circle cx="466" cy="356.0" r="8.5" fill="#6e7781"/>
     <text x="466" y="359.6" font-size="10" font-weight="700" text-anchor="middle" fill="#ffffff">22</text>
-    <text x="496" y="360.0" font-size="12" font-weight="400" text-anchor="start" fill="#424a53">GPIO25</text>
+    <text x="496" y="360.0" font-size="12" font-weight="700" text-anchor="start" fill="#1f2328">GPIO25</text>
+    <text x="844" y="360.0" font-size="11.5" font-style="italic" text-anchor="end" fill="#9a6700">nRF24 CE</text>
+    <rect x="30" y="369" width="356" height="22" rx="4" fill="#fff8c5"/>
     <circle cx="374" cy="380.0" r="8.5" fill="#6e7781"/>
     <text x="374" y="383.6" font-size="10" font-weight="700" text-anchor="middle" fill="#ffffff">23</text>
-    <text x="344" y="384.0" font-size="12" font-weight="400" text-anchor="end" fill="#424a53">GPIO11  SCLK</text>
+    <text x="344" y="384.0" font-size="12" font-weight="700" text-anchor="end" fill="#1f2328">GPIO11  SCLK</text>
+    <text x="36" y="384.0" font-size="11.5" font-style="italic" text-anchor="start" fill="#9a6700">nRF24 SCK (SPI0)</text>
+    <rect x="454" y="369" width="396" height="22" rx="4" fill="#fff8c5"/>
     <circle cx="466" cy="380.0" r="8.5" fill="#6e7781"/>
     <text x="466" y="383.6" font-size="10" font-weight="700" text-anchor="middle" fill="#ffffff">24</text>
-    <text x="496" y="384.0" font-size="12" font-weight="400" text-anchor="start" fill="#424a53">GPIO8  CE0</text>
+    <text x="496" y="384.0" font-size="12" font-weight="700" text-anchor="start" fill="#1f2328">GPIO8  CE0</text>
+    <text x="844" y="384.0" font-size="11.5" font-style="italic" text-anchor="end" fill="#9a6700">nRF24 CSN (SPI0 CE0)</text>
     <circle cx="374" cy="404.0" r="8.5" fill="#1f2328"/>
     <text x="374" y="407.6" font-size="10" font-weight="700" text-anchor="middle" fill="#ffffff">25</text>
     <text x="344" y="408.0" font-size="12" font-weight="400" text-anchor="end" fill="#1f2328">GND</text>

@@ -32,15 +32,24 @@ PINS = [
 
 # pin -> what ZeroFlip uses it for
 USED = {
-    1:  "IR receiver VCC",
+    1:  "IR receiver / NFC VCC",
     2:  "IR LED supply",
+    3:  "NFC SDA (I2C 0x28)",
     4:  "RFID reader 5V",
+    5:  "NFC SCL (I2C 0x28)",
     6:  "common ground",
     8:  "taken by the serial port",
     9:  "RFID reader ground",
     10: "RFID reader TX",
     11: "IR receive",
     12: "IR transmit (hardware carrier)",
+    17: "nRF24 VCC (3.3V only)",
+    19: "nRF24 MOSI (SPI0)",
+    20: "nRF24 ground",
+    21: "nRF24 MISO (SPI0)",
+    22: "nRF24 CE",
+    23: "nRF24 SCK (SPI0)",
+    24: "nRF24 CSN (SPI0 CE0)",
 }
 
 FILL = {"3v3": "#cf222e", "5v": "#bf8700", "gnd": "#1f2328", "gpio": "#6e7781"}
@@ -61,10 +70,13 @@ a(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" he
   f'role="img" aria-label="Raspberry Pi 40-pin header pinout with the pins ZeroFlip uses highlighted">')
 a('  <title>Raspberry Pi 40-pin header — pins used by ZeroFlip</title>')
 a('  <desc>The J8 header, odd pins on the left and even on the right. ZeroFlip uses '
-  'pin 1 (3V3) for the IR receiver, pin 2 (5V) for the IR LED, pin 6 as common ground, '
-  'pin 11 (GPIO17) for IR receive and pin 12 (GPIO18) for IR transmit. The RFID reader '
-  'takes pin 4 (5V), pin 9 (ground) and pin 10 (GPIO15); its serial port also claims '
-  'pin 8 (GPIO14), which stays unconnected.</desc>')
+  'pin 1 (3V3) for the IR receiver and NFC module, pin 2 (5V) for the IR LED, '
+  'pin 3 (GPIO2) and pin 5 (GPIO3) for NFC I2C (HW-147C Si512 at 0x28), '
+  'pin 6 as common ground, pin 11 (GPIO17) for IR receive and pin 12 (GPIO18) for IR transmit. '
+  'The RFID reader takes pin 4 (5V), pin 9 (ground) and pin 10 (GPIO15); its serial port also '
+  'claims pin 8 (GPIO14), which stays unconnected. The nRF24L01+ PA+LNA 2.4 GHz radio takes '
+  'pin 17 (3V3), pin 19 (GPIO10 MOSI), pin 20 (ground), pin 21 (GPIO9 MISO), pin 22 (GPIO25 CE), '
+  'pin 23 (GPIO11 SCLK) and pin 24 (GPIO8 CE0 CSN).</desc>')
 a(f'  <rect width="{W}" height="{H}" fill="#ffffff"/>')
 a('  <g font-family="ui-sans-serif, system-ui, -apple-system, \'Segoe UI\', Helvetica, Arial, sans-serif" fill="#1f2328">')
 
