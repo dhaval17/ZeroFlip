@@ -123,16 +123,17 @@ Still to do:
 
 ## Security key (FIDO U2F)
 
-Deferred — the largest software item.
+**CTAP1 (U2F) shipped & browser-verified** — see [`u2f/`](u2f/README.md).
+Standalone FIDO HID gadget (`zeroflip-u2f`, usage page `0xF1D0`, 64-byte
+reports), CTAPHID framing, stateless P-256 key handles, self-signed
+attestation, non-blocking `0x6985` CLI user-presence polling, and 17 unit
+tests. Verified end-to-end over physical `/dev/hidraw` and on
+`demo.yubico.com` (registration + login).
 
-- **Caveat:** keys would live on the SD card, not in a secure element, so this is a
+- **Caveat:** keys live on the SD card, not in a secure element, so this is a
   learning/development authenticator, not something to protect real accounts with.
-- Pi has `cryptography` 43.0.0. The gadget gains a second HID function (`hid.usb1`)
-  using the FIDO usage page (`0xF1D0`/`0x01`) with 64-byte reports.
-- **Work:** CTAPHID framing (INIT/PING/MSG/ERROR/KEEPALIVE), then U2F APDUs
-  (VERSION/REGISTER/AUTHENTICATE), P-256 keys and stateless key handles.
-- **Open decision:** user presence — approve in the CLI (works headless today) vs a
-  GPIO button (better, needs the OLED HAT).
+- **Still to do:** optional GPIO button for user presence, and optional CTAP2
+  (CBOR / passkeys / resident keys) on top of `ctaphid.py`.
 
 ## Smaller items
 

@@ -79,3 +79,6 @@ badusb/identities/*.conf
 # air at the time, so they stay on the device like payloads and remotes do.
 bluetooth/captures/
 *.pcap
+
+# Local U2F dev key state (master secret, attestation key, counter).
+u2f/state/

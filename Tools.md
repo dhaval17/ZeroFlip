@@ -229,3 +229,14 @@ with mode table HSU 0 0, I2C 1 0, SPI 0 1](docs/images/hw147c-si512.jpg)
 Uses the pure-Python `si512` driver vendored from `hw147c-si512-rpi` (`smbus2`,
 optional `spidev` for SPI). See [`nfc/README.md`](nfc/README.md) for setup and
 the `0x28` vs `0x24` PN532 distinction.
+
+## U2F (FIDO Security Key)
+
+| Part | Role |
+| --- | --- |
+| Micro-USB **data** cable | Carries the 64-byte FIDO HID gadget (`0xF1D0`/`0x01`) to the test computer |
+
+No added components — uses the Pi Zero 2 W's USB OTG port in peripheral mode
+(same boot setting as BadUSB; mutually exclusive with host mode) and Python's
+`cryptography` library. Dev/learning key only: keys live on the SD card, not a
+secure element. See [`u2f/README.md`](u2f/README.md).
