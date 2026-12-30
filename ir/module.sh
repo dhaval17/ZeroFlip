@@ -67,19 +67,38 @@ ir_enable() {
   zf_pause
 }
 
+ir_find_device() {  # ir_find_device send|receive
+  local cap="$1" needle d
+  [[ $cap == send ]] && needle="Device can send" || needle="Device can receive"
+  for d in /dev/lirc*; do
+    [[ -e $d ]] || continue
+    if command -v ir-ctl >/dev/null &&
+       ir-ctl -d "$d" --features 2>&1 | grep -qF "$needle"; then
+      echo "$d"; return
+    fi
+  done
+  echo ""
+}
+
 ir_status() {
-  local cfg dev
+  local cfg rx tx
   cfg="$(ir_bootcfg)"
   if ir_overlay_added; then
     zf_ok   "Boot config : IR overlays present ($cfg)"
   else
     zf_warn "Boot config : IR overlays not added - use 'Enable IR'"
   fi
-  dev="$(ir_device)"
-  if [[ -n $dev ]]; then
-    zf_ok   "lirc device : $dev"
+  rx="$(ir_find_device receive)"
+  tx="$(ir_find_device send)"
+  if [[ -n $rx ]]; then
+    zf_ok   "lirc RX     : $rx"
   else
-    zf_warn "lirc device : none (reboot after enabling)"
+    zf_warn "lirc RX     : none (reboot after enabling)"
+  fi
+  if [[ -n $tx ]]; then
+    zf_ok   "lirc TX     : $tx"
+  else
+    zf_warn "lirc TX     : none (check pwm-ir-tx overlay & reboot)"
   fi
   if command -v ir-ctl >/dev/null; then
     zf_ok   "ir-ctl      : $(command -v ir-ctl)"
@@ -121,6 +140,26 @@ ir_pick_signal() {
   idx=$((sel - 1)); ((idx >= 0 && idx < ${#sigs[@]})) || { zf_err "Out of range."; return 1; }
   IR_SIGNAL="${sigs[$idx]}"
   return 0
+}
+
+ir_send_signal() {
+  local d="$ZF_ROOT/ir" reps carrier
+  ir_pick_signal || return 0
+  echo
+  reps="$(zf_ask "Repeats (default 3, b=back):" "3")" || return 0
+  if [[ ! $reps =~ ^[1-9][0-9]*$ ]]; then
+    zf_err "Repeats must be a positive integer."
+    zf_pause; return 0
+  fi
+  carrier="$(zf_ask "Carrier frequency in Hz (default 40000, b=back):" "40000")" || return 0
+  if [[ ! $carrier =~ ^[1-9][0-9]*$ ]]; then
+    zf_err "Carrier frequency must be a positive integer (Hz)."
+    zf_pause; return 0
+  fi
+  echo; zf_info "Sending '$IR_SIGNAL' (${carrier} Hz, ${reps}x)."
+  ( cd "$d" && python3 zeroflip_ir.py send "$IR_FILE" "$IR_SIGNAL" \
+      --repeats "$reps" --carrier "$carrier" ) || zf_err "Send failed."
+  zf_pause
 }
 
 ir_menu() {
@@ -168,10 +207,7 @@ MENU
          name="$(zf_ask "Name for the button (b=back):")" || continue
          ( cd "$d" && python3 zeroflip_ir.py learn "$f" "$name" ) || zf_err "Learn failed."
          zf_pause ;;
-      7) if ir_pick_signal; then
-           echo; zf_info "Sending '$IR_SIGNAL'."
-           ( cd "$d" && python3 zeroflip_ir.py send "$IR_FILE" "$IR_SIGNAL" ) || zf_err "Send failed."
-         fi; zf_pause ;;
+      7) ir_send_signal ;;
       8) echo; ( cd "$d" && python3 -m unittest discover -s tests ) || zf_err "Tests failed."; zf_pause ;;
       b | B | q | Q) return 0 ;;
       *) ;;

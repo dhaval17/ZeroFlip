@@ -14,6 +14,7 @@ and receiver wired up.
     ./zeroflip_ir.py monitor                          # watch live, save nothing
 """
 import argparse
+import glob
 import os
 import subprocess
 import sys
@@ -26,10 +27,39 @@ import irfile  # noqa: E402
 import irproto  # noqa: E402
 import irscope  # noqa: E402
 
-TX_DEVICE = "/dev/lirc0"
+TX_DEVICE = "/dev/lirc1"
+RX_DEVICE = "/dev/lirc0"
+# Linux rc/lirc limits each TX write: enforce safe caps on both entry count
+# and total burst duration (pwm-ir-tx rejects >= 500,000 us with EINVAL).
+LIRC_MAX_SAMPLES = 512
+LIRC_MAX_DURATION_US = 450_000
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REMOTES_DIR = os.path.join(HERE, "remotes")
+
+
+def _lirc_devices():
+    """Return existing /dev/lirc* paths sorted numerically."""
+    def key(path):
+        tail = os.path.basename(path).removeprefix("lirc")
+        return (0, int(tail)) if tail.isdigit() else (1, tail)
+    return sorted(glob.glob("/dev/lirc*"), key=key)
+
+
+def find_lirc_device(capability, devices=None, run=subprocess.run):
+    """Find the first /dev/lirc* supporting 'send' or 'receive' via ir-ctl."""
+    needle = "Device can send" if capability == "send" else "Device can receive"
+    for dev in (devices if devices is not None else _lirc_devices()):
+        try:
+            res = run(
+                ["ir-ctl", "-d", dev, "--features"],
+                capture_output=True, text=True, timeout=3,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if needle in (res.stdout + res.stderr):
+            return dev
+    return None
 
 
 def resolve_remote(name, remotes_dir=REMOTES_DIR):
@@ -86,10 +116,62 @@ def signal_to_timings(signal):
 
 def _ir_ctl_text(timings):
     """An ir-ctl keymap-free send file: alternating pulse/space lines."""
+    if len(timings) % 2 == 0:
+        timings = timings[:-1]  # ir-ctl ignores a trailing space
     lines = []
     for i, duration in enumerate(timings):
         lines.append("%s %d" % ("pulse" if i % 2 == 0 else "space", duration))
     return "\n".join(lines) + "\n"
+
+
+def _signal_tx_defaults(signal):
+    """Return (carrier_hz, repeats, period_us) defaults for a signal."""
+    if signal.get("type") == "parsed" and signal.get("protocol") in ("SIRC", "SIRC15", "SIRC20"):
+        return 40000, 3, 45000
+    freq = signal.get("frequency") if signal.get("type") == "raw" else None
+    return (int(freq) if freq else 38000), 1, 0
+
+
+def _chunk_repeats(
+    frame_len,
+    repeats,
+    *,
+    frame_us=0,
+    gap_us=0,
+    max_samples=LIRC_MAX_SAMPLES,
+    max_duration_us=LIRC_MAX_DURATION_US,
+):
+    """Split `repeats` into batches fitting both sample-count and duration limits."""
+    if repeats <= 0 or frame_len <= 0:
+        return []
+    per_batch = max(1, (max_samples + 1) // (frame_len + 1))
+    if frame_us > 0 and max_duration_us > 0:
+        step_us = frame_us + max(0, gap_us)
+        if step_us > 0:
+            by_dur = max(1, (max_duration_us + max(0, gap_us)) // step_us)
+            per_batch = min(per_batch, by_dur)
+    chunks = []
+    remaining = repeats
+    while remaining > 0:
+        take = min(per_batch, remaining)
+        chunks.append(take)
+        remaining -= take
+    return chunks
+
+
+def _repeat_timings(timings, repeats=1, period_us=0, min_gap_us=20000):
+    """Repeat a single frame `repeats` times with a consistent start-to-start period."""
+    frame = list(timings)
+    if len(frame) % 2 == 0:
+        frame = frame[:-1]
+    if not frame or repeats <= 1:
+        return frame
+    gap = max(min_gap_us, period_us - sum(frame)) if period_us > 0 else min_gap_us
+    out = list(frame)
+    for _ in range(repeats - 1):
+        out.append(gap)
+        out.extend(frame)
+    return out
 
 
 def cmd_list(args):
@@ -115,37 +197,60 @@ def cmd_send(args):
     signal = _find(irfile.load(args.file), args.name)
     if signal is None:
         raise SystemExit("no signal called %r in %s" % (args.name, args.file))
-    timings = signal_to_timings(signal)
-    text = _ir_ctl_text(timings)
+    def_carrier, def_repeats, def_period = _signal_tx_defaults(signal)
+    carrier = args.carrier if args.carrier is not None else def_carrier
+    repeats = args.repeats if args.repeats is not None else def_repeats
+    if repeats < 1:
+        raise SystemExit("--repeats must be >= 1")
+    frame = list(signal_to_timings(signal))
+    if len(frame) % 2 == 0:
+        frame = frame[:-1]
+    gap_us = max(20000, def_period - sum(frame)) if def_period > 0 else 20000
+    chunks = _chunk_repeats(len(frame), repeats, frame_us=sum(frame), gap_us=gap_us)
 
     if args.dry_run:
-        print(text, end="")
+        timings = _repeat_timings(frame, repeats=repeats, period_us=def_period)
+        print("# carrier=%d Hz repeats=%d chunks=%s" % (carrier, repeats, chunks))
+        print(_ir_ctl_text(timings), end="")
         return 0
-    if not os.path.exists(args.device):
+    device = args.device or find_lirc_device("send")
+    if not device or not os.path.exists(device):
+        found = _lirc_devices()
+        if found:
+            raise SystemExit(
+                "No IR transmit device found (checked %s). "
+                "Ensure pwm-ir-tx / gpio-ir-tx is enabled in config.txt and reboot."
+                % ", ".join(found))
         raise SystemExit(
             "%s not found. Enable IR first (ZeroFlip menu: Infrared > Enable IR), "
-            "reboot, and wire up the IR LED." % args.device)
+            "reboot, and wire up the IR LED." % (args.device or TX_DEVICE))
 
-    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
-        f.write(text)
-        path = f.name
-    try:
-        subprocess.run(["ir-ctl", "-d", args.device, "--send", path], check=True)
-    finally:
-        os.unlink(path)
-    print("sent %r" % args.name)
+    for idx, count in enumerate(chunks):
+        text = _ir_ctl_text(_repeat_timings(frame, repeats=count, period_us=def_period))
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
+            f.write(text)
+            path = f.name
+        try:
+            cmd = ["ir-ctl", "-d", device, "--carrier", str(carrier), "--send", path]
+            subprocess.run(cmd, check=True)
+        finally:
+            os.unlink(path)
+        if idx + 1 < len(chunks):
+            time.sleep(gap_us / 1_000_000.0)
+    print("sent %r via %s (%d Hz, %dx)" % (args.name, device, carrier, repeats))
     return 0
 
 
 def cmd_learn(args):
     path = resolve_remote(args.file)
-    if not os.path.exists(args.device):
+    device = args.device or find_lirc_device("receive") or RX_DEVICE
+    if not os.path.exists(device):
         raise SystemExit(
             "%s not found. Enable IR first (ZeroFlip menu: Infrared > Enable IR), "
-            "reboot, and wire up the receiver." % args.device)
+            "reboot, and wire up the receiver." % device)
     print("Point the remote at the receiver and press the button once...")
     result = subprocess.run(
-        ["ir-ctl", "-d", args.device, "-r", "-1"],
+        ["ir-ctl", "-d", device, "-r", "-1"],
         capture_output=True, text=True, timeout=args.timeout)
     captures = irproto.split_signal(parse_ir_ctl(result.stdout))
     if not captures:
@@ -173,17 +278,18 @@ def cmd_learn(args):
 def cmd_read(args):
     """Observe IR for a while and save every distinct signal seen."""
     path = resolve_remote(args.file)
-    if not os.path.exists(args.device):
+    device = args.device or find_lirc_device("receive") or RX_DEVICE
+    if not os.path.exists(device):
         raise SystemExit(
             "%s not found. Enable IR first (ZeroFlip menu: Infrared > Enable IR), "
-            "reboot, and wire up the receiver." % args.device)
+            "reboot, and wire up the receiver." % device)
 
     print("Observing for %gs. Press the remote buttons you want to capture..."
           % args.duration)
     text = ""
     try:
         result = subprocess.run(
-            ["ir-ctl", "-d", args.device, "-r"],
+            ["ir-ctl", "-d", device, "-r"],
             capture_output=True, text=True, timeout=args.duration)
         text = result.stdout
     except subprocess.TimeoutExpired as expired:
@@ -261,16 +367,17 @@ def cmd_monitor(args):
         print("  ZeroFlip IR monitor - replaying %s - nothing is saved." % replay)
         source = open(replay, "r", encoding="utf-8")
     else:
-        if not os.path.exists(args.device):
+        device = args.device or find_lirc_device("receive") or RX_DEVICE
+        if not os.path.exists(device):
             raise SystemExit(
                 "%s not found. Enable IR first (ZeroFlip menu: Infrared > Enable "
-                "IR), reboot, and wire up the receiver." % args.device)
-        print("  ZeroFlip IR monitor - %s - nothing is saved." % args.device)
+                "IR), reboot, and wire up the receiver." % device)
+        print("  ZeroFlip IR monitor - %s - nothing is saved." % device)
         print("  Point a remote at the receiver. Ctrl-C to stop.")
         # stdbuf keeps ir-ctl line-buffered through the pipe; without it the
         # frames arrive in blocks and the display is no longer live.
         proc = subprocess.Popen(
-            ["stdbuf", "-oL", "ir-ctl", "-d", args.device, "-r"],
+            ["stdbuf", "-oL", "ir-ctl", "-d", device, "-r"],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         source = proc.stdout
     print()
@@ -405,8 +512,8 @@ def merge_signals(existing, new):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description="ZeroFlip infrared signal tool.")
-    p.add_argument("-d", "--device", default=TX_DEVICE,
-                   help="lirc device (default: %s)" % TX_DEVICE)
+    p.add_argument("-d", "--device", default=None,
+                   help="lirc device (default: auto-detect RX/TX via ir-ctl)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("list", help="list the signals in a .ir file")
@@ -421,6 +528,10 @@ def main(argv=None):
     s = sub.add_parser("send", help="transmit one signal (needs hardware)")
     s.add_argument("file")
     s.add_argument("name")
+    s.add_argument("--carrier", type=int, default=None,
+                   help="carrier frequency in Hz (default: 40000 for SIRC, else 38000)")
+    s.add_argument("--repeats", type=int, default=None,
+                   help="number of frames to send (default: 3 for SIRC, else 1)")
     s.add_argument("-n", "--dry-run", action="store_true",
                    help="print the ir-ctl send file instead of transmitting")
     s.set_defaults(func=cmd_send)
