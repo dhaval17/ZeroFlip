@@ -7,6 +7,8 @@
     ./zeroflip_nfc.py dump-mifare --save lab-card
     ./zeroflip_nfc.py read-ntag
     ./zeroflip_nfc.py emv                  # masked PAN/Track 2 by default
+    ./zeroflip_nfc.py pos --amount 1.00 --currency USD  # offline POS test
+    ./zeroflip_nfc.py probe                # ISO-DEP / PPSE / NDEF / DESFire
     ./zeroflip_nfc.py list
     ./zeroflip_nfc.py show lab-card
 
@@ -19,6 +21,8 @@ from hw147c-si512-rpi.
 from __future__ import annotations
 
 import argparse
+from decimal import Decimal, InvalidOperation
+import math
 import os
 import sys
 import time
@@ -38,8 +42,13 @@ from si512 import (                                           # noqa: E402
     RX_GAIN_48DB,
     SENSITIVE_EMV_TAGS,
     Si512,
+    find_all_tags,
+    find_tag,
     format_tlv,
+    parse_tlv,
 )
+from si512.tlv import TLVError                                # noqa: E402
+from si512.emv import SELECT_PPSE_APDU                        # noqa: E402
 from si512.cards import is_mifare_classic_trailer             # noqa: E402
 from si512.registers import DEFAULT_MIFARE_KEY                # noqa: E402
 
@@ -51,6 +60,25 @@ GAIN_MAP = {
     43: RX_GAIN_43DB,
     48: RX_GAIN_48DB,
 }
+
+POS_CURRENCIES: dict[str, tuple[int, int]] = {
+    "USD": (0x0840, 0x0840),
+    "INR": (0x0356, 0x0356),
+    "EUR": (0x0978, 0x0276),
+    "GBP": (0x0826, 0x0826),
+}
+
+CID_TYPES: dict[int, str] = {
+    0x00: "AAC (Transaction Declined)",
+    0x40: "TC (Offline Approved)",
+    0x80: "ARQC (Online Authorization Requested)",
+    0xC0: "RFU",
+}
+
+SELECT_NDEF_APDU = bytes.fromhex("00A4040007D276000085010100")
+DESFIRE_GET_VERSION_APDU = bytes.fromhex("9060000000")
+DESFIRE_GET_APPS_APDU = bytes.fromhex("906A000000")
+DESFIRE_NEXT_FRAME_APDU = bytes.fromhex("90AF000000")
 
 
 def card_path(name: str, directory: str = CARDS_DIR) -> str:
@@ -304,22 +332,29 @@ def cmd_read_ntag(args: argparse.Namespace) -> int:
 
 def cmd_emv(args: argparse.Namespace) -> int:
     masked = not args.unmasked
+    continuous = args.continuous
+    pause_s = args.pause
     try:
         with open_reader(args) as reader:
+            mode_note = (
+                f"Continuous mode ({pause_s:g}s pause between reads) — Ctrl-C to stop.\n"
+                if continuous
+                else "Hold a contactless EMV card flat on the red antenna... Ctrl-C to stop.\n"
+            )
             print(
-                "Hold a contactless EMV card flat on the red antenna... Ctrl-C to stop.\n"
+                f"{mode_note}"
                 f"(PAN/Track 2 {'masked' if masked else 'UNMASKED — keep output private'})\n",
                 flush=True,
             )
-            deadline = time.monotonic() + args.seconds
+            deadline = None if continuous else time.monotonic() + args.seconds
             try:
-                while time.monotonic() < deadline:
+                while deadline is None or time.monotonic() < deadline:
                     card = reader.read_card(wake_all=True)
                     if card is None:
                         time.sleep(args.interval)
                         continue
                     if card.sak_byte != 0x20:
-                        print(f"  [SKIP] UID={card.uid} | SAK={card.sak} ({card.card_type})")
+                        print(f"  [SKIP] UID={card.uid} | SAK={card.sak} ({card.card_type})", flush=True)
                         reader.halt()
                         time.sleep(0.5)
                         continue
@@ -352,6 +387,132 @@ def cmd_emv(args: argparse.Namespace) -> int:
                             redact = set(SENSITIVE_EMV_TAGS) if masked else None
                             print("\nTLV Dump:")
                             print(format_tlv(emv.tlv_nodes, redact_tags=redact))
+                        if not continuous:
+                            return 0
+                        print("\n" + "-" * 52 + "\n", flush=True)
+                    except IsoDepError as exc:
+                        print(f"  [RETRY] {exc} — hold card flat and steady...", flush=True)
+                        reader.halt()
+                        time.sleep(0.25)
+                        continue
+                    finally:
+                        iso.deselect()
+                    if pause_s > 0:
+                        time.sleep(pause_s)
+            except KeyboardInterrupt:
+                print("\nStopped.")
+                return 1
+    except RuntimeError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+
+    print("No EMV card detected before timeout.", file=sys.stderr)
+    return 1
+
+
+def _parse_pause(text: str) -> float:
+    try:
+        val = float(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"Invalid pause {text!r}: {exc}")
+    if not math.isfinite(val) or val < 0:
+        raise argparse.ArgumentTypeError("Pause must be a finite number >= 0 seconds.")
+    return val
+
+
+def _parse_amount(text: str) -> Decimal:
+    try:
+        amount = Decimal(text)
+    except InvalidOperation as exc:
+        raise argparse.ArgumentTypeError(f"Invalid amount {text!r}: {exc}")
+    if amount < 0:
+        raise argparse.ArgumentTypeError("Amount cannot be negative.")
+    cents = amount * 100
+    if cents != cents.to_integral_value():
+        raise argparse.ArgumentTypeError("Amount supports at most 2 decimal places.")
+    if int(cents) > 999_999_999_999:
+        raise argparse.ArgumentTypeError("Amount exceeds 12-digit BCD limit.")
+    return amount
+
+
+def cmd_pos(args: argparse.Namespace) -> int:
+    masked = not args.unmasked
+    amount_cents = int((args.amount * 100).to_integral_exact())
+    currency_code, country_code = POS_CURRENCIES[args.currency]
+    print("=" * 60)
+    print("  SIMULATED OFFLINE POS TEST  (NO REAL PAYMENT / NO CHARGE)")
+    print(
+        f"  Requested Amount : {args.amount:.2f} {args.currency} "
+        f"(9F02={amount_cents:012d}, 5F2A={currency_code:04X})"
+    )
+    print("=" * 60)
+    print(
+        "Tap your contactless card flat on the red antenna... Ctrl-C to stop.\n"
+        f"(PAN/Track 2 {'masked' if masked else 'UNMASKED — keep output private'})\n"
+        "Note: non-zero GPO typically increments the card's ATC (9F36) by 1.\n",
+        flush=True,
+    )
+    try:
+        with open_reader(args) as reader:
+            deadline = time.monotonic() + args.seconds
+            try:
+                while time.monotonic() < deadline:
+                    card = reader.read_card(wake_all=True)
+                    if card is None:
+                        time.sleep(args.interval)
+                        continue
+                    if card.sak_byte != 0x20:
+                        print(f"  [SKIP] UID={card.uid} | SAK={card.sak} ({card.card_type})")
+                        reader.halt()
+                        time.sleep(0.5)
+                        continue
+                    iso = IsoDep(reader)
+                    try:
+                        ats = iso.activate()
+                        emv = EMVReader(
+                            iso,
+                            amount_cents=amount_cents,
+                            country_code=country_code,
+                            currency_code=currency_code,
+                        ).read_card()
+                        pan_out = emv.masked_pan if masked else emv.pan
+                        print("\n[SIMULATED TERMINAL RECEIPT — OFFLINE ONLY]")
+                        print(f"  Card UID    : {card.uid}")
+                        print(f"  ATS         : {ats.raw.hex(' ').upper()} (FSC={ats.fsc}B, FWI={ats.fwi})")
+                        print(f"  Application : {emv.preferred_name or emv.app_label or 'n/a'} ({emv.selected_aid or 'n/a'})")
+                        print(f"  PAN         : {pan_out or 'n/a'}")
+                        print(f"  Expiry      : {emv.expiry_formatted or 'n/a'}")
+                        print(f"  Amount      : {args.amount:.2f} {args.currency}")
+
+                        nodes = emv.tlv_nodes or []
+                        cid_node = find_tag(nodes, 0x9F27)
+                        ac_node = find_tag(nodes, 0x9F26)
+                        atc_node = find_tag(nodes, 0x9F36)
+                        iad_node = find_tag(nodes, 0x9F10)
+                        ctq_node = find_tag(nodes, 0x9F6C)
+
+                        print("\n[CARD CRYPTOGRAM RESPONSE]")
+                        if cid_node and cid_node.value:
+                            cid_val = cid_node.value[0]
+                            cid_desc = CID_TYPES.get(cid_val & 0xC0, "Unknown")
+                            print(f"  CID (9F27)  : 0x{cid_val:02X} — {cid_desc}")
+                        else:
+                            print("  CID (9F27)  : not returned in GPO (common if card requires GENERATE AC)")
+                        if ac_node:
+                            print(f"  AC  (9F26)  : {ac_node.value.hex(' ').upper()}")
+                        if atc_node:
+                            atc_int = int.from_bytes(atc_node.value, "big")
+                            print(f"  ATC (9F36)  : {atc_node.value.hex(' ').upper()} (tx #{atc_int})")
+                        if iad_node:
+                            print(f"  IAD (9F10)  : {iad_node.value.hex(' ').upper()}")
+                        if ctq_node:
+                            print(f"  CTQ (9F6C)  : {ctq_node.value.hex(' ').upper()}")
+
+                        print("\n  Status: STOPPED OFFLINE (no bank/acquirer contacted).")
+                        if args.tlv and nodes:
+                            redact = set(SENSITIVE_EMV_TAGS) if masked else None
+                            print("\nTLV Dump:")
+                            print(format_tlv(nodes, redact_tags=redact))
                         return 0
                     except IsoDepError as exc:
                         print(f"  [RETRY] {exc} — hold card flat and steady...")
@@ -367,6 +528,188 @@ def cmd_emv(args: argparse.Namespace) -> int:
         return 1
 
     print("No EMV card detected before timeout.", file=sys.stderr)
+    return 1
+
+
+def _desfire_transceive(iso: IsoDep, apdu: bytes, max_frames: int = 8) -> tuple[list[bytes], int, int]:
+    """Send a wrapped DESFire native command and collect any 0x91AF continuation frames."""
+    frames: list[bytes] = []
+    data, sw1, sw2 = iso.transceive_apdu(apdu)
+    if data:
+        frames.append(data)
+    count = 1
+    while (sw1, sw2) == (0x91, 0xAF) and count < max_frames:
+        data, sw1, sw2 = iso.transceive_apdu(DESFIRE_NEXT_FRAME_APDU)
+        if data:
+            frames.append(data)
+        count += 1
+    return frames, sw1, sw2
+
+
+def _desfire_storage_label(size_byte: int) -> str:
+    n = size_byte >> 1
+    exact = (size_byte & 1) == 0
+    if 10 <= n <= 20:
+        kb = 1 << (n - 10)
+        return f"{kb} KB" if exact else f"{kb}–{kb * 2} KB"
+    return f"0x{size_byte:02X}"
+
+
+def _describe_sw(sw1: int, sw2: int) -> str:
+    return {
+        (0x90, 0x00): "OK",
+        (0x91, 0x00): "OK",
+        (0x91, 0xAE): "authentication required",
+        (0x91, 0xAF): "more frames",
+        (0x69, 0x82): "security status not satisfied",
+        (0x69, 0x85): "conditions not satisfied",
+        (0x6A, 0x82): "file / app not found",
+        (0x6D, 0x00): "command not supported",
+        (0x6E, 0x00): "class not supported",
+    }.get((sw1, sw2), "")
+
+
+def decode_desfire_version(frames: list[bytes]) -> dict[str, str] | None:
+    """Decode NXP MIFARE DESFire GetVersion frames (HW 7B, SW 7B, UID/Batch 14B)."""
+    if not frames or len(frames[0]) < 7:
+        return None
+    hw = frames[0]
+    vendor = "NXP Semiconductors" if hw[0] == 0x04 else f"0x{hw[0]:02X}"
+    if hw[1] == 0x01:
+        gen = {0: "DESFire", 1: "DESFire EV1", 2: "DESFire EV2", 3: "DESFire EV3"}.get(
+            hw[3], f"DESFire (major {hw[3]})"
+        )
+        chip = f"MIFARE {gen} (subtype 0x{hw[2]:02X})"
+    else:
+        chip = f"type 0x{hw[1]:02X}, subtype 0x{hw[2]:02X}"
+    proto = "ISO/IEC 14443-4" if hw[6] == 0x05 else f"0x{hw[6]:02X}"
+    out: dict[str, str] = {
+        "Vendor": f"{vendor} (0x{hw[0]:02X})",
+        "Chip": chip,
+        "HW": f"v{hw[3]}.{hw[4]}",
+        "Storage": _desfire_storage_label(hw[5]),
+        "Protocol": proto,
+    }
+    if len(frames) >= 2 and len(frames[1]) >= 7:
+        sw = frames[1]
+        out["SW"] = f"v{sw[3]}.{sw[4]}"
+        if sw[5] != hw[5]:
+            out["SW Storage"] = _desfire_storage_label(sw[5])
+    if len(frames) >= 3 and len(frames[2]) >= 14:
+        prod = frames[2]
+        out["UID"] = ":".join(f"{b:02X}" for b in prod[0:7])
+        out["Batch"] = prod[7:12].hex(" ").upper()
+        wk = f"{prod[12]:02X}"
+        yr = f"{prod[13]:02X}"
+        if wk.isdigit() and yr.isdigit():
+            out["Produced"] = f"Week {wk}, 20{yr}"
+    return out
+
+
+def cmd_probe(args: argparse.Namespace) -> int:
+    try:
+        with open_reader(args) as reader:
+            print(
+                "Tap an ISO 14443-4 card (DESFire / bank card / phone)... Ctrl-C to stop.\n"
+                "(Read-only discovery: ATS, PPSE, NDEF, DESFire GetVersion/GetApplicationIDs)\n",
+                flush=True,
+            )
+            deadline = time.monotonic() + args.seconds
+            try:
+                while time.monotonic() < deadline:
+                    card = reader.read_card(wake_all=True)
+                    if card is None:
+                        time.sleep(args.interval)
+                        continue
+                    if card.sak_byte != 0x20:
+                        print(f"  [SKIP] UID={card.uid} | SAK={card.sak} ({card.card_type})")
+                        reader.halt()
+                        time.sleep(0.5)
+                        continue
+                    print(f"  [CARD] UID={card.uid} | ATQA={card.atqa} | SAK={card.sak} | {card.card_type}")
+                    iso = IsoDep(reader)
+                    try:
+                        ats = iso.activate()
+                        print(f"  [ATS]  raw={ats.raw.hex(' ').upper()}")
+                        print(
+                            f"         FSCI={ats.fsci} (FSC={ats.fsc}B) | FWI={ats.fwi} "
+                            f"(FWT={ats.fwt_ms:.1f}ms) | SFGI={ats.sfgi} | CID={ats.supports_cid}"
+                        )
+                        if ats.historical_bytes:
+                            hb = ats.historical_bytes
+                            print(f"         historical={hb.hex(' ').upper()}  |{_fmt_ascii(hb)}|")
+
+                        # 1. EMV PPSE directory
+                        ppse_data, sw1, sw2 = iso.transceive_apdu(SELECT_PPSE_APDU)
+                        note = _describe_sw(sw1, sw2)
+                        print(f"  [PPSE] SW={sw1:02X}{sw2:02X}{f' ({note})' if note else ''} | len={len(ppse_data)} bytes")
+                        if (sw1, sw2) == (0x90, 0x00) and ppse_data:
+                            try:
+                                nodes = parse_tlv(ppse_data)
+                                for app in find_all_tags(nodes, 0x61):
+                                    aid = find_tag([app], 0x4F)
+                                    lbl = find_tag([app], 0x50)
+                                    aid_s = aid.value.hex().upper() if aid else "?"
+                                    lbl_s = lbl.value.decode("ascii", "replace").strip() if lbl else ""
+                                    print(f"         EMV AID: {aid_s}{f' ({lbl_s})' if lbl_s else ''}")
+                            except TLVError:
+                                print(f"         hex={ppse_data.hex(' ').upper()}")
+
+                        # 2. NFC Forum Type 4 NDEF AID
+                        ndef_data, sw1, sw2 = iso.transceive_apdu(SELECT_NDEF_APDU)
+                        note = _describe_sw(sw1, sw2)
+                        print(f"  [NDEF] SW={sw1:02X}{sw2:02X}{f' ({note})' if note else ''} | len={len(ndef_data)} bytes")
+                        if ndef_data:
+                            print(f"         hex={ndef_data.hex(' ').upper()}")
+
+                        # 3. MIFARE DESFire GetVersion (wrapped ISO 7816-4)
+                        ver_frames, sw1, sw2 = _desfire_transceive(iso, DESFIRE_GET_VERSION_APDU, max_frames=3)
+                        note = _describe_sw(sw1, sw2)
+                        print(
+                            f"  [DESFire GetVersion] SW={sw1:02X}{sw2:02X}"
+                            f"{f' ({note})' if note else ''} | frames={len(ver_frames)}"
+                        )
+                        labels = ("HW", "SW", "UID/Batch")
+                        for idx, frame in enumerate(ver_frames):
+                            lbl = labels[idx] if idx < len(labels) else f"F{idx + 1}"
+                            print(f"         {lbl:9s}: {frame.hex(' ').upper()}")
+                        decoded = decode_desfire_version(ver_frames) if (sw1, sw2) == (0x91, 0x00) else None
+                        if decoded:
+                            print("         Decoded:")
+                            for key, val in decoded.items():
+                                print(f"           {key:10s}: {val}")
+
+                        # 4. MIFARE DESFire GetApplicationIDs (wrapped ISO 7816-4)
+                        app_frames, sw1, sw2 = _desfire_transceive(iso, DESFIRE_GET_APPS_APDU, max_frames=8)
+                        raw_aids = b"".join(app_frames)
+                        note = _describe_sw(sw1, sw2)
+                        if (sw1, sw2) == (0x91, 0xAE):
+                            print(f"  [DESFire GetAppIDs]  SW={sw1:02X}{sw2:02X} ({note})")
+                        else:
+                            print(
+                                f"  [DESFire GetAppIDs]  SW={sw1:02X}{sw2:02X}"
+                                f"{f' ({note})' if note else ''} | len={len(raw_aids)} bytes"
+                            )
+                            if (sw1, sw2) == (0x91, 0x00) and raw_aids and len(raw_aids) % 3 == 0:
+                                aids = [raw_aids[i:i + 3].hex().upper() for i in range(0, len(raw_aids), 3)]
+                                print(f"         AIDs (wire order): {', '.join(aids)}")
+                            elif raw_aids:
+                                print(f"         hex={raw_aids.hex(' ').upper()}")
+                        return 0
+                    except IsoDepError as exc:
+                        print(f"  [RETRY] {exc} — hold card flat and steady...", flush=True)
+                        reader.halt()
+                        time.sleep(0.25)
+                    finally:
+                        iso.deselect()
+            except KeyboardInterrupt:
+                print("\nStopped.")
+                return 1
+    except RuntimeError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+
+    print("No ISO 14443-4 card detected before timeout.", file=sys.stderr)
     return 1
 
 
@@ -476,9 +819,27 @@ def build_parser() -> argparse.ArgumentParser:
     emv = subs.add_parser("emv", help="read contactless EMV card (masked by default)")
     _add_conn_args(emv)
     emv.add_argument("-s", "--seconds", type=int, default=30)
+    emv.add_argument("--continuous", action="store_true",
+                     help="keep reading cards until Ctrl-C (no timeout)")
+    emv.add_argument("--pause", type=_parse_pause, default=1.0,
+                     help="seconds to pause between reads in --continuous mode (min 0, default 1.0)")
     emv.add_argument("--unmasked", action="store_true")
     emv.add_argument("--tlv", action="store_true")
     emv.set_defaults(func=cmd_emv)
+
+    pos = subs.add_parser("pos", help="simulated offline EMV POS test (NO real charge)")
+    _add_conn_args(pos)
+    pos.add_argument("--amount", type=_parse_amount, default=Decimal("1.00"))
+    pos.add_argument("--currency", type=str.upper, choices=sorted(POS_CURRENCIES), default="USD")
+    pos.add_argument("-s", "--seconds", type=int, default=30)
+    pos.add_argument("--unmasked", action="store_true")
+    pos.add_argument("--tlv", action="store_true")
+    pos.set_defaults(func=cmd_pos)
+
+    probe = subs.add_parser("probe", help="probe ISO 14443-4 card (ATS, PPSE, NDEF, DESFire)")
+    _add_conn_args(probe)
+    probe.add_argument("-s", "--seconds", type=int, default=30)
+    probe.set_defaults(func=cmd_probe)
 
     listing = subs.add_parser("list", help="list saved .nfc cards")
     listing.add_argument("--dir", default=CARDS_DIR)

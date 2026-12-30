@@ -179,6 +179,35 @@ nfc_dump_mifare() {
   zf_pause
 }
 
+nfc_emv() {
+  local pause
+  echo
+  pause="$(zf_ask "Pause between reads in seconds (min 0, default 1.0, b=back):" "1.0")" || return 0
+  echo
+  zf_run_until_interrupt python3 "$ZF_ROOT/nfc/zeroflip_nfc.py" emv \
+    --address "$NFC_I2C_ADDR" --unmasked --continuous --pause "$pause"
+  zf_pause
+}
+
+nfc_pos() {
+  local amount currency
+  echo
+  amount="$(zf_ask "Simulated amount (b=back):" "1.00")" || return 0
+  currency="$(zf_ask "Currency (EUR/GBP/INR/USD, b=back):" "USD")" || return 0
+  currency="${currency^^}"
+  case "$currency" in
+    EUR | GBP | INR | USD) ;;
+    *)
+      zf_err "Unsupported currency: $currency (use EUR, GBP, INR, or USD)."
+      zf_pause; return 0
+      ;;
+  esac
+  echo
+  zf_run_until_interrupt python3 "$ZF_ROOT/nfc/zeroflip_nfc.py" pos \
+    --address "$NFC_I2C_ADDR" --amount "$amount" --currency "$currency" --unmasked
+  zf_pause
+}
+
 nfc_menu() {
   local d="$ZF_ROOT/nfc" choice
   while true; do
@@ -198,9 +227,11 @@ nfc_menu() {
    4)  Read a card and save it         (as a Flipper .nfc file)
    5)  Dump MIFARE Classic 1K          (all 16 sectors, optional save)
    6)  Read NTAG / Ultralight pages    (pages 4..15)
-   7)  Read contactless EMV card       (masked PAN/Track 2)
-   8)  List saved cards                (no hardware needed)
-   9)  Run module self-tests
+   7)  Read contactless EMV cards      (continuous, unmasked PAN/Track 2)
+   8)  Simulated offline POS test      (amount + currency, NO charge)
+   9)  Probe ISO-DEP / DESFire         (ATS, PPSE, NDEF, DESFire info)
+  10)  List saved cards                (no hardware needed)
+  11)  Run module self-tests
    b)  Back
 
 MENU
@@ -214,11 +245,13 @@ MENU
       5) nfc_dump_mifare ;;
       6) echo; zf_run_until_interrupt python3 "$d/zeroflip_nfc.py" read-ntag \
            --address "$NFC_I2C_ADDR"; zf_pause ;;
-      7) echo; zf_run_until_interrupt python3 "$d/zeroflip_nfc.py" emv \
+      7) nfc_emv ;;
+      8) nfc_pos ;;
+      9) echo; zf_run_until_interrupt python3 "$d/zeroflip_nfc.py" probe \
            --address "$NFC_I2C_ADDR"; zf_pause ;;
-      8) echo; ( cd "$d" && python3 zeroflip_nfc.py list ) ||
+      10) echo; ( cd "$d" && python3 zeroflip_nfc.py list ) ||
            zf_err "Could not list saved cards."; zf_pause ;;
-      9) echo; ( cd "$d" && python3 -m unittest discover -s tests ) ||
+      11) echo; ( cd "$d" && python3 -m unittest discover -s tests ) ||
            zf_err "Tests failed."; zf_pause ;;
       b | B | q | Q) return 0 ;;
       *) ;;
