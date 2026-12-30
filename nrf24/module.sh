@@ -124,14 +124,15 @@ nrf24_listen_prompt() {
 }
 
 nrf24_tx_prompt() {
-  local d="$ZF_ROOT/nrf24" ch power msg
+  local d="$ZF_ROOT/nrf24" ch addr power msg
   echo
   zf_warn "Ensure the SMA antenna is screwed on and the 10-100 uF cap is fitted."
   ch="$(zf_ask "RF channel [0-125, default 76]:" "76")" || return 0
+  addr="$(zf_ask "Address [3-5 hex bytes, default E7:E7:E7:E7:E7]:" "E7:E7:E7:E7:E7")" || return 0
   power="$(zf_ask "Power [min / low / high / max, default min]:" "min")" || return 0
   msg="$(zf_ask "Test message [max 32B]:" "ZeroFlip TX test")" || return 0
   echo
-  ( cd "$d" && python3 zeroflip_nrf24.py tx --channel "$ch" --power "$power" --message "$msg" ) ||
+  ( cd "$d" && python3 zeroflip_nrf24.py tx --channel "$ch" --address "$addr" --power "$power" --message "$msg" ) ||
     zf_err "TX test failed."
   zf_pause
 }
@@ -151,7 +152,7 @@ nrf24_menu() {
    3)  Spectrum scan                   (one-shot, 2400-2525 MHz)
    4)  Spectrum scan (live)            (Ctrl-C to stop)
    5)  ESB packet listener             (passive, EN_AA=0)
-   6)  ESB test transmit               (bounded test packet; antenna+cap)
+   6)  ESB transmit                    (bounded test packet; antenna+cap)
    7)  Two-way test vs nRF52840        (ProMicro ESB bridge on /dev/ttyACM0)
    8)  Run module self-tests
    b)  Back
