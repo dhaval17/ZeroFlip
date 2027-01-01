@@ -123,6 +123,7 @@ class CC1101Tests(unittest.TestCase):
             rc = zsub.main(["tx-raw", "nonexistent.sub"])
         self.assertEqual(rc, 2)
         self.assertIn("--confirm-tx", buf.getvalue())
+        self.assertEqual(cc1101.MAX_TX_REPEATS, 100)
 
     def test_probe_detects_chip_and_verifies_gpios(self):
         tr = FakeCC1101Transport()

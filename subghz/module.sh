@@ -178,7 +178,7 @@ subghz_watch_prompt() {
 }
 
 subghz_compose_prompt() {
-  local d="$ZF_ROOT/subghz" pnum proto val freq preset te act outname power reps
+  local d="$ZF_ROOT/subghz" pnum proto default_val default_te val freq preset te act outname power reps
   local -a te_arg=()
   echo
   cat <<'PROTOS'
@@ -198,24 +198,26 @@ PROTOS
   echo
   pnum="$(zf_ask "Protocol [1-11, default 1]:" "1")" || return 0
   case "$pnum" in
-    1) proto="ev1527" ;;
-    2) proto="pt2262" ;;
-    3) proto="ht12e" ;;
-    4) proto="came12" ;;
-    5) proto="came24" ;;
-    6) proto="nice12" ;;
-    7) proto="nice24" ;;
-    8) proto="bits-pwm" ;;
-    9) proto="bits-ook" ;;
-    10) proto="bits-manchester" ;;
-    11) proto="raw" ;;
+    1)  proto="ev1527";          default_val="0x0FBA61";                    default_te="334" ;;
+    2)  proto="pt2262";          default_val="0011FF001100";                default_te="334" ;;
+    3)  proto="ht12e";           default_val="0xA5C";                       default_te="350" ;;
+    4)  proto="came12";          default_val="0xABC";                       default_te="320" ;;
+    5)  proto="came24";          default_val="0x123456";                    default_te="320" ;;
+    6)  proto="nice12";          default_val="0x5A3";                       default_te="700" ;;
+    7)  proto="nice24";          default_val="0x123456";                    default_te="700" ;;
+    8)  proto="bits-pwm";        default_val="10110010";                    default_te="350" ;;
+    9)  proto="bits-ook";        default_val="10110010";                    default_te="350" ;;
+    10) proto="bits-manchester"; default_val="10110010";                    default_te="350" ;;
+    11) proto="raw";             default_val="350 -1050 1050 -350 350 -10350"; default_te="" ;;
     *) zf_err "Invalid protocol choice."; zf_pause; return 0 ;;
   esac
-  val="$(zf_ask "Value / bits / timings:" "")" || return 0
+  val="$(zf_ask "Value / bits / timings [default $default_val]:" "$default_val")" || return 0
   freq="$(zf_ask "Frequency in MHz [387-464, default 433.92]:" "433.92")" || return 0
   preset="$(zf_ask "Preset [AM650 / AM270, default AM650]:" "AM650")" || return 0
-  te="$(zf_ask "Base TE in us [blank = protocol default]:" "")" || true
-  [[ -n $te ]] && te_arg=(--te "$te")
+  if [[ -n $default_te ]]; then
+    te="$(zf_ask "Base TE in us [default $default_te]:" "$default_te")" || return 0
+    te_arg=(--te "$te")
+  fi
 
   echo
   ( cd "$d" && python3 zeroflip_subghz.py compose \
@@ -250,7 +252,7 @@ CACT
       t | T)
         zf_warn "Ensure the 433 MHz SMA antenna is screwed on and you own the target device."
         power="$(zf_ask "Power [low / mid / high / max, default mid]:" "mid")" || continue
-        reps="$(zf_ask "Repeats [1-20, default 6]:" "6")" || continue
+        reps="$(zf_ask "Repeats [1-100, default 6]:" "6")" || continue
         zf_confirm "Transmit composed $proto signal now?" || continue
         ( cd "$d" && python3 zeroflip_subghz.py compose \
             --protocol "$proto" --value "$val" --freq "$freq" --preset "$preset" "${te_arg[@]}" \
@@ -348,7 +350,7 @@ ACTIONS
         zf_warn "Ensure the 433 MHz SMA antenna is screwed on and you own the target device."
         bnum="$(zf_ask "Burst # to replay [default 1]:" "1")" || continue
         power="$(zf_ask "Power [low / mid / high / max, default mid]:" "mid")" || continue
-        reps="$(zf_ask "Repeats [1-20, default 6]:" "6")" || continue
+        reps="$(zf_ask "Repeats [1-100, default 6]:" "6")" || continue
         zf_confirm "Transmit $path burst #$bnum now?" || continue
         ( cd "$d" && python3 zeroflip_subghz.py tx-raw "$path" --burst "$bnum" --power "$power" --repeats "$reps" --confirm-tx ) ||
           zf_err "TX failed."
@@ -384,7 +386,7 @@ subghz_tx_prompt() {
   path="$SUBGHZ_PICKED"
   power="$(zf_ask "Power [low / mid / high / max, default mid]:" "mid")" || return 0
   burst="$(zf_ask "Burst # to repeat [blank = full file, e.g. 1]:" "1")" || return 0
-  reps="$(zf_ask "Repeats [1-20, default 6]:" "6")" || return 0
+  reps="$(zf_ask "Repeats [1-100, default 6]:" "6")" || return 0
   echo
   zf_confirm "Transmit $path now?" || { zf_info "Cancelled."; zf_pause; return 0; }
   if [[ -n $burst ]]; then

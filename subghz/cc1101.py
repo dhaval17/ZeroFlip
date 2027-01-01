@@ -142,6 +142,7 @@ TX_POWER_OOK_433 = {
     "high": 0x84,  # ~+5 dBm
     "max": 0xC0,   # ~+10 dBm
 }
+MAX_TX_REPEATS = 100
 
 # Hardware defaults matching ZeroFlip's E07-M1101D-SMA wiring on Pi Zero 2 W.
 DEFAULT_SPI_BUS = 0
@@ -1175,6 +1176,29 @@ def scan_all_bands(
     return results
 
 
+def _signal_hint(freq_mhz: float) -> str:
+    """Return a short best-effort label for well-known ISM bands or clock harmonics."""
+    # Exact 26 MHz CC1101 crystal harmonics (e.g. 312, 338, 390, 416, 442 MHz).
+    n = round(freq_mhz / 26.0)
+    if n >= 11 and abs(freq_mhz - n * 26.0) <= 0.6:
+        return f"26 MHz XTAL (x{n})"
+    if 399.0 <= freq_mhz <= 401.0:
+        return "400 MHz clock spur"
+    if 314.0 <= freq_mhz <= 316.0:
+        return "315 MHz ISM"
+    if 433.05 <= freq_mhz <= 434.79:
+        return "433 MHz ISM / LPD"
+    if 865.0 <= freq_mhz <= 867.0:
+        return "IN 865-867 IoT/LoRa"
+    if 868.0 <= freq_mhz <= 868.6:
+        return "EU 868 ISM"
+    if 869.0 <= freq_mhz <= 894.0:
+        return "Cellular B5 DL"
+    if 902.0 <= freq_mhz <= 928.0:
+        return "US 915 ISM"
+    return ""
+
+
 def format_all_bands_report(
     band_results: list[tuple[str, str, list[BandBin]]],
     *,
@@ -1195,13 +1219,13 @@ def format_all_bands_report(
         "  Note: 300–348 & 779–928 MHz are attenuated on the 433 MHz-tuned E07-M1101D-SMA.",
     ]
 
-    ranked: list[tuple[str, float, float, float]] = []  # (band, freq, peak, snr)
+    per_band_top: list[tuple[str, list[BandBin], float]] = []
     for name, note, bins in band_results:
         if not bins:
             continue
         med = sorted(b.avg_dbm for b in bins)[len(bins) // 2]
-        for b in bins:
-            ranked.append((name, b.freq_mhz, b.peak_dbm, b.peak_dbm - med))
+        top_bins = sorted(bins, key=lambda b: b.peak_dbm, reverse=True)
+        per_band_top.append((name, top_bins, med))
         lines.append("")
         lines.append(f"  ── Band {name} MHz: {note} ──")
         chart = format_spectrum_chart(
@@ -1212,14 +1236,31 @@ def format_all_bands_report(
         # Skip the generic first header line inside each sub-chart.
         lines.extend(chart.splitlines()[1:])
 
-    if ranked:
-        ranked.sort(key=lambda item: item[2], reverse=True)
+    if per_band_top:
         lines.append("")
-        lines.append(f"  ── Top {min(top_n, len(ranked))} strongest peaks across all bands ──")
-        for idx, (bname, freq, peak, snr) in enumerate(ranked[:top_n], 1):
-            lines.append(
-                f"    {idx:2d}. {freq:7.2f} MHz  ({bname})   peak {peak:6.1f} dBm   (+{snr:4.1f} dB over band median)"
-            )
+        lines.append("  ── Top 3 signals per band ──")
+        lines.append("    Band     Freq MHz     Peak      Avg    Min     +SNR   Hint")
+        for bname, top_bins, med in per_band_top:
+            picks: list[BandBin] = []
+            for cand in top_bins:
+                if all(abs(cand.freq_mhz - p.freq_mhz) >= 1.5 for p in picks):
+                    picks.append(cand)
+                if len(picks) == 3:
+                    break
+            if len(picks) < 3:
+                for cand in top_bins:
+                    if cand not in picks:
+                        picks.append(cand)
+                    if len(picks) == 3:
+                        break
+            for b in picks:
+                snr = b.peak_dbm - med
+                hint = _signal_hint(b.freq_mhz)
+                lines.append(
+                    f"    {bname:<7s}  {b.freq_mhz:7.2f}   "
+                    f"{b.peak_dbm:6.1f}   {b.avg_dbm:6.1f}  {b.min_dbm:6.1f}  "
+                    f"+{snr:4.1f}dB  {hint}"
+                )
     return "\n".join(lines)
 
 
@@ -1344,7 +1385,7 @@ def transmit_raw_ook(
 ) -> int:
     """Transmit signed microsecond OOK pulses by keying `GDO0` in async TX mode.
 
-    Bounded to 1..20 repeats and requires an OOK preset (`AM650`/`AM270`).
+    Bounded to 1..100 repeats and requires an OOK preset (`AM650`/`AM270`).
     Returns the total number of pulse segments sent.
     """
     import gpiod
@@ -1356,8 +1397,8 @@ def transmit_raw_ook(
     pwr = power.lower()
     if pwr not in TX_POWER_OOK_433:
         raise CC1101Error(f"Unknown TX power '{power}'. Choices: {', '.join(TX_POWER_OOK_433)}.")
-    if not (1 <= repeats <= 20):
-        raise CC1101Error("repeats must be between 1 and 20.")
+    if not (1 <= repeats <= MAX_TX_REPEATS):
+        raise CC1101Error(f"repeats must be between 1 and {MAX_TX_REPEATS}.")
     if not pulses_us:
         raise CC1101Error("No pulse data to transmit.")
 

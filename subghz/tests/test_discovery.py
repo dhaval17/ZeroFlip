@@ -64,8 +64,14 @@ class DiscoveryTests(unittest.TestCase):
         self.assertIn("Band 300-348 MHz", report)
         self.assertIn("Band 387-464 MHz", report)
         self.assertIn("Band 779-928 MHz", report)
-        self.assertIn("Top 5 strongest peaks", report)
+        self.assertIn("Top 3 signals per band", report)
+        self.assertIn("Peak      Avg    Min     +SNR   Hint", report)
+        self.assertIn("300-348", report)
+        self.assertIn("387-464", report)
+        self.assertIn("779-928", report)
         self.assertIn("attenuated", report)
+        self.assertEqual(cc1101._signal_hint(312.0), "26 MHz XTAL (x12)")
+        self.assertEqual(cc1101._signal_hint(873.0), "Cellular B5 DL")
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ Coexists cleanly with the `nRF24L01+` on `CE0` (`/dev/spidev0.0`).
 
 > **Transmit only on frequencies and devices you own or are allowed to test.**
 > `tx-raw` requires explicit `--confirm-tx` (or menu confirmation), caps
-> repeats at `1..20`, and defaults to `mid` power (~0 dBm). Screw on a
+> repeats at `1..100`, and defaults to `mid` power (~0 dBm). Screw on a
 > **433 MHz SMA antenna** before transmitting.
 
 ## Hardware Note
@@ -62,7 +62,7 @@ Follow the silkscreen labels printed on your PCB (some revisions add extra
   `rx-raw` and `watch` support `AM650`, `AM270`, `FM238`, and `FM476`.
 - **Bounded OOK replay** (`tx-raw`): replays a saved `.sub` file (or a single
   clean `--burst N`) by keying `GDO0` in async TX mode with hybrid sleep/spin
-  microsecond timing (`--confirm-tx` required, `--repeats 1..20`, power
+  microsecond timing (`--confirm-tx` required, `--repeats 1..100`, power
   `low`/`mid`/`high`/`max`).
 - **Built-in signal composer** (`compose` / menu **12**): builds custom
   `ev1527`, `pt2262` (tri-state `0/1/F`), `ht12e`, `came12`/`24`,
