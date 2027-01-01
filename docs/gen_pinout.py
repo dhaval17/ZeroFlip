@@ -43,13 +43,17 @@ USED = {
     10: "RFID reader TX",
     11: "IR receive",
     12: "IR transmit (hardware carrier)",
-    17: "nRF24 VCC (3.3V only)",
-    19: "nRF24 MOSI (SPI0)",
+    15: "CC1101 GDO2 (opt)",
+    16: "CC1101 GDO0",
+    17: "nRF24 / CC1101 VCC (3.3V)",
+    19: "nRF24 / CC1101 MOSI (SPI0)",
     20: "nRF24 ground",
-    21: "nRF24 MISO (SPI0)",
+    21: "nRF24 / CC1101 MISO (SPI0)",
     22: "nRF24 CE",
-    23: "nRF24 SCK (SPI0)",
+    23: "nRF24 / CC1101 SCK (SPI0)",
     24: "nRF24 CSN (SPI0 CE0)",
+    25: "CC1101 ground",
+    26: "CC1101 CSN (SPI0 CE1)",
 }
 
 FILL = {"3v3": "#cf222e", "5v": "#bf8700", "gnd": "#1f2328", "gpio": "#6e7781"}
@@ -76,7 +80,9 @@ a('  <desc>The J8 header, odd pins on the left and even on the right. ZeroFlip u
   'The RFID reader takes pin 4 (5V), pin 9 (ground) and pin 10 (GPIO15); its serial port also '
   'claims pin 8 (GPIO14), which stays unconnected. The nRF24L01+ PA+LNA 2.4 GHz radio takes '
   'pin 17 (3V3), pin 19 (GPIO10 MOSI), pin 20 (ground), pin 21 (GPIO9 MISO), pin 22 (GPIO25 CE), '
-  'pin 23 (GPIO11 SCLK) and pin 24 (GPIO8 CE0 CSN).</desc>')
+  'pin 23 (GPIO11 SCLK) and pin 24 (GPIO8 CE0 CSN). The CC1101 Sub-GHz module shares pins 17, '
+  '19, 21 and 23 on SPI0 and takes pin 15 (GPIO22 GDO2 optional), pin 16 (GPIO23 GDO0), '
+  'pin 25 (ground) and pin 26 (GPIO7 CE1 CSN).</desc>')
 a(f'  <rect width="{W}" height="{H}" fill="#ffffff"/>')
 a('  <g font-family="ui-sans-serif, system-ui, -apple-system, \'Segoe UI\', Helvetica, Arial, sans-serif" fill="#1f2328">')
 

@@ -152,10 +152,26 @@ Still to do:
 - **Optional:** scrolling time-vs-frequency waterfall, `best-channel`
   recommender, and saved CSV captures.
 
+## Sub-GHz radio (CC1101 / E07-M1101D-SMA)
+
+**Shipped & hardware-verified on Pi Zero 2 W Rev 1.0** — see
+[`subghz/`](subghz/README.md). SPI0 `CE1` (`/dev/spidev0.1`) probe
+(`PARTNUM=0x00`, `VERSION=0x14`), `GDO0`/`GDO2` continuity check, calibrated
+dBm RSSI meter, `430–438 MHz` and `387–464 MHz` spectrum scanning (with
+automatic `FSCAL2` low/high VCO core switching at `420 MHz`), `libgpiod` v2
+edge-timestamped `.sub` RAW capture, EV1527/PT2262 decoding with consensus
+summary, and bounded OOK `tx-raw` replay (`--confirm-tx`). Verified against a
+live 433.92 MHz CMT2150L doorbell (`37/38` frames decoded as `0x0FBA61`,
+`TE=333–334 µs`).
+
+Still to do:
+
+- **Additional decoders** (e.g. weather stations, 2-FSK sensors, Flipper `.sub` protocol files beyond RAW).
+
 ## Smaller items
 
 - Test the `windows` BadUSB target profile and adjust its `DELAY` values if needed.
 
 ## Not yet planned
 
-Sub-GHz (CC1101), iButton (1-Wire), OLED HAT + battery.
+iButton (1-Wire), OLED HAT + battery.
