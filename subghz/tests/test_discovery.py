@@ -52,6 +52,21 @@ class DiscoveryTests(unittest.TestCase):
         self.assertTrue(raw_name.endswith(".sub"))
         self.assertNotIn("EV1527", raw_name)
 
+    def test_scan_all_bands_and_report(self):
+        from test_cc1101 import FakeCC1101Transport
+
+        tr = FakeCC1101Transport(peak_freq_mhz=433.92)
+        with cc1101.CC1101(tr, sleep_fn=lambda _: None) as radio:
+            results = cc1101.scan_all_bands(radio, sweeps=1, dwell_ms=0.0, step_scale=4.0)
+        self.assertEqual([r[0] for r in results], ["300-348", "387-464", "779-928"])
+        report = cc1101.format_all_bands_report(results, width=20, max_rows_per_band=6, top_n=5)
+        self.assertIn("ALL-BAND SCAN", report)
+        self.assertIn("Band 300-348 MHz", report)
+        self.assertIn("Band 387-464 MHz", report)
+        self.assertIn("Band 779-928 MHz", report)
+        self.assertIn("Top 5 strongest peaks", report)
+        self.assertIn("attenuated", report)
+
 
 if __name__ == "__main__":
     unittest.main()

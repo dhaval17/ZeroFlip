@@ -164,14 +164,25 @@ CC1101_BANDS_HZ = (
     (779_000_000, 928_000_000),
 )
 
-# Known 433 MHz markers for spectrum annotations.
+# Known ISM markers across all CC1101 silicon bands for spectrum annotations.
 BAND_MARKERS_MHZ = {
+    315.00: "ISM 315",
     433.05: "LPD ch1",
     433.42: "433.42",
     433.92: "ISM 433.92",
     434.42: "434.42",
     434.78: "LPD ch69",
+    865.50: "IN 865-867",
+    868.30: "EU 868",
+    915.00: "US 915",
 }
+
+# Full CC1101 multi-band sweep definitions: (name, start_mhz, stop_mhz, step_khz, note).
+ALL_BANDS = (
+    ("300-348", 300.0, 348.0, 1000.0, "315 MHz ISM (attenuated on E07 433)"),
+    ("387-464", 387.0, 464.0, 1000.0, "433 MHz ISM (E07 tuned band)"),
+    ("779-928", 779.0, 928.0, 2000.0, "868/915 MHz ISM (attenuated on E07 433)"),
+)
 
 # Flipper-style RX presets (register dicts for 26 MHz crystal).
 # Kept intentionally compact & standard; async serial RX on GDO0.
@@ -778,7 +789,9 @@ class CC1101:
 
         try:
             self.apply_preset("SCAN")
-            target_bw = bw_khz if bw_khz is not None else max(58.0, min(812.5, step_khz * 1.15))
+            # Cap auto BW at 541.7 kHz: 812.5 kHz clashes with SCAN's TEST2=0x81/TEST1=0x35
+            # and raises the floor from ~-100 dBm to a bogus ~-64 dBm across all bands.
+            target_bw = bw_khz if bw_khz is not None else max(58.0, min(541.7, step_khz * 1.15))
             self.set_rx_bandwidth_khz(target_bw)
 
             for _ in range(sweeps):
@@ -1078,7 +1091,7 @@ def run_frequency_analyzer(
     (e.g. 26 MHz crystal harmonics or Pi clock emissions) raise their own bin's
     floor and only genuine *new* RF bursts trigger `on_hit`.
     """
-    bw_khz = max(58.0, min(812.5, step_khz * 1.4))
+    bw_khz = max(58.0, min(541.7, step_khz * 1.4))
     if use_baseline:
         cal_bins = radio.scan_band(
             start_mhz=start_mhz,
@@ -1132,6 +1145,82 @@ def run_frequency_analyzer(
             if on_hit is not None:
                 on_hit(hit)
     return hits
+
+
+def scan_all_bands(
+    radio: CC1101,
+    *,
+    sweeps: int = 2,
+    dwell_ms: float = 1.5,
+    step_scale: float = 1.0,
+) -> list[tuple[str, str, list[BandBin]]]:
+    """Sweep all three CC1101 silicon bands (300-348, 387-464, 779-928 MHz).
+
+    Note: Ebyte E07-M1101D-SMA has a 433 MHz RF matching network, so 300-348 and
+    779-928 MHz work with reduced sensitivity (still catches nearby transmitters).
+    """
+    scale = max(0.25, float(step_scale))
+    results: list[tuple[str, str, list[BandBin]]] = []
+    for name, start_mhz, stop_mhz, base_step_khz, note in ALL_BANDS:
+        step_khz = max(50.0, base_step_khz * scale)
+        bins = radio.scan_band(
+            start_mhz=start_mhz,
+            stop_mhz=stop_mhz,
+            step_khz=step_khz,
+            sweeps=sweeps,
+            dwell_ms=dwell_ms,
+            allow_out_of_band=True,
+        )
+        results.append((name, note, bins))
+    return results
+
+
+def format_all_bands_report(
+    band_results: list[tuple[str, str, list[BandBin]]],
+    *,
+    width: int = 30,
+    max_rows_per_band: int = 12,
+    top_n: int = 10,
+    round_num: int | None = None,
+    total_sweeps: int | None = None,
+) -> str:
+    """Render a compact multi-band report covering all 3 CC1101 hardware bands."""
+    hdr = "CC1101 ALL-BAND SCAN (300–348, 387–464, 779–928 MHz)"
+    if round_num is not None:
+        hdr += f"  round {round_num}"
+    if total_sweeps is not None:
+        hdr += f"  {total_sweeps} sweeps"
+    lines = [
+        "  " + hdr,
+        "  Note: 300–348 & 779–928 MHz are attenuated on the 433 MHz-tuned E07-M1101D-SMA.",
+    ]
+
+    ranked: list[tuple[str, float, float, float]] = []  # (band, freq, peak, snr)
+    for name, note, bins in band_results:
+        if not bins:
+            continue
+        med = sorted(b.avg_dbm for b in bins)[len(bins) // 2]
+        for b in bins:
+            ranked.append((name, b.freq_mhz, b.peak_dbm, b.peak_dbm - med))
+        lines.append("")
+        lines.append(f"  ── Band {name} MHz: {note} ──")
+        chart = format_spectrum_chart(
+            bins,
+            width=width,
+            max_rows=max_rows_per_band,
+        )
+        # Skip the generic first header line inside each sub-chart.
+        lines.extend(chart.splitlines()[1:])
+
+    if ranked:
+        ranked.sort(key=lambda item: item[2], reverse=True)
+        lines.append("")
+        lines.append(f"  ── Top {min(top_n, len(ranked))} strongest peaks across all bands ──")
+        for idx, (bname, freq, peak, snr) in enumerate(ranked[:top_n], 1):
+            lines.append(
+                f"    {idx:2d}. {freq:7.2f} MHz  ({bname})   peak {peak:6.1f} dBm   (+{snr:4.1f} dB over band median)"
+            )
+    return "\n".join(lines)
 
 
 def watch_gdo0_bursts(

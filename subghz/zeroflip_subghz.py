@@ -487,6 +487,90 @@ def _make_capture_filename(freq_mhz: float, bursts: list[list[int]]) -> str:
     return f"{base}.sub"
 
 
+def cmd_scan_all(args: argparse.Namespace) -> int:
+    try:
+        with _open_radio(args, with_gpios=False) as radio:
+            probe = radio.probe(test_gpios=False)
+            if not probe.detected:
+                print("CC1101 not detected over SPI. Run `status` to diagnose.", file=sys.stderr)
+                return 1
+
+            if args.csv:
+                res = cc1101.scan_all_bands(
+                    radio,
+                    sweeps=args.sweeps,
+                    dwell_ms=args.dwell_ms,
+                    step_scale=args.step_scale,
+                )
+                print("band,freq_mhz,avg_dbm,peak_dbm,min_dbm,samples")
+                for bname, _, bins in res:
+                    for b in bins:
+                        print(f"{bname},{b.freq_mhz:.3f},{b.avg_dbm:.1f},{b.peak_dbm:.1f},{b.min_dbm:.1f},{b.samples}")
+                return 0
+
+            rounds = 0
+            total_sweeps = 0
+            agg: list[tuple[str, str, list[cc1101.BandBin]]] | None = None
+            try:
+                while True:
+                    cur = cc1101.scan_all_bands(
+                        radio,
+                        sweeps=args.sweeps,
+                        dwell_ms=args.dwell_ms,
+                        step_scale=args.step_scale,
+                    )
+                    rounds += 1
+                    total_sweeps += args.sweeps
+                    if agg is None:
+                        agg = cur
+                    else:
+                        merged = []
+                        for (bname, note, prev_bins), (_, _, cur_bins) in zip(agg, cur):
+                            new_bins = []
+                            for prev, b in zip(prev_bins, cur_bins):
+                                n = prev.samples + b.samples
+                                avg = (prev.avg_dbm * prev.samples + b.avg_dbm * b.samples) / n
+                                new_bins.append(
+                                    cc1101.BandBin(
+                                        freq_mhz=b.freq_mhz,
+                                        avg_dbm=avg,
+                                        peak_dbm=max(prev.peak_dbm, b.peak_dbm),
+                                        min_dbm=min(prev.min_dbm, b.min_dbm),
+                                        last_dbm=b.last_dbm,
+                                        samples=n,
+                                    )
+                                )
+                            merged.append((bname, note, new_bins))
+                        agg = merged
+
+                    max_rows = args.max_rows if args.max_rows is not None else (5 if args.watch else 8)
+                    top_n = args.top if args.top is not None else (5 if args.watch else 8)
+                    if args.watch and sys.stdout.isatty():
+                        sys.stdout.write("\033[H\033[J")
+                    print(
+                        cc1101.format_all_bands_report(
+                            agg,
+                            width=args.width,
+                            max_rows_per_band=max_rows,
+                            top_n=top_n,
+                            round_num=rounds if args.watch else None,
+                            total_sweeps=total_sweeps,
+                        ),
+                        flush=True,
+                    )
+                    if not args.watch:
+                        break
+                    if args.rounds and rounds >= args.rounds:
+                        break
+                    time.sleep(0.1)
+            except KeyboardInterrupt:
+                print("\nStopped.")
+    except Exception as exc:
+        print(f"Scan-all error: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def cmd_analyzer(args: argparse.Namespace) -> int:
     start_mhz = 387.0 if args.wide else args.start
     stop_mhz = 464.0 if args.wide else args.stop
@@ -639,6 +723,89 @@ def cmd_watch(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_compose(args: argparse.Namespace) -> int:
+    if args.tx and not args.confirm_tx:
+        print(
+            "Refusing to transmit without --confirm-tx. "
+            "Ensure a 433 MHz SMA antenna is attached and you own/are authorized to test the target device.",
+            file=sys.stderr,
+        )
+        return 2
+
+    freq_hz = args.freq * 1e6
+    try:
+        cc1101.validate_frequency_hz(freq_hz, allow_out_of_band=args.out_of_band)
+        pulses, te_used, princ_code, label = protocols.encode_custom_signal(
+            args.protocol,
+            args.value,
+            te_us=args.te,
+            sync_low_us=args.sync_us,
+        )
+    except Exception as exc:
+        print(f"Compose error: {exc}", file=sys.stderr)
+        return 2
+
+    print(
+        f"  Composed  : {label}  ({len(pulses)} pulses, {args.freq:.3f} MHz, "
+        f"preset={args.preset.upper()}" + (f", TE={te_used} us" if te_used else "") + ")"
+    )
+    print()
+    # Show waveform using positive/negative timing preview (drop trailing long sync only for compact view).
+    wave_src = pulses
+    if len(wave_src) > 2 and wave_src[-1] < 0 and te_used and abs(wave_src[-1]) >= te_used * 6:
+        wave_src = wave_src[:-1]
+    for line in subfile.format_waveform(wave_src, burst_num=1):
+        print(line)
+
+    if args.save:
+        sf = subfile.SubFile(
+            frequency_hz=int(round(freq_hz)),
+            preset=args.preset.upper(),
+            raw_data=pulses,
+        )
+        out_path = sf.save(args.save)
+        print(f"\n  Saved Flipper RAW .sub: {out_path} ({len(pulses)} timings)")
+
+    if args.save_princeton:
+        if princ_code is None or te_used is None:
+            print(
+                "\n  --save-princeton is only available for 24-bit ev1527/pt2262 signals.",
+                file=sys.stderr,
+            )
+            return 2
+        preset_name = subfile.PRESET_TO_FLIPPER.get(args.preset.upper(), args.preset)
+        text = protocols.format_princeton_sub(int(round(freq_hz)), preset_name, princ_code, te_used)
+        os.makedirs(os.path.dirname(os.path.abspath(args.save_princeton)), exist_ok=True)
+        with open(args.save_princeton, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        print(f"  Saved Flipper Princeton .sub: {args.save_princeton}")
+
+    if args.tx:
+        try:
+            with _open_radio(args, with_gpios=False) as radio:
+                probe = radio.probe(test_gpios=False)
+                if not probe.detected:
+                    print("CC1101 not detected over SPI. Run `status` to diagnose.", file=sys.stderr)
+                    return 1
+                sent = cc1101.transmit_raw_ook(
+                    radio,
+                    freq_hz,
+                    pulses,
+                    preset=args.preset,
+                    power=args.power,
+                    repeats=args.repeats,
+                    repeat_gap_us=args.repeat_gap_us,
+                    gpio_chip=args.gpio_chip,
+                    gdo0_pin=args.gdo0_pin,
+                    allow_out_of_band=args.out_of_band,
+                )
+        except Exception as exc:
+            print(f"TX error: {exc}", file=sys.stderr)
+            return 1
+        print(f"\n  Transmitted: {sent} pulse segments ({args.repeats} repeat(s), power={args.power}).")
+    return 0
+
+
 def cmd_self_test(_: argparse.Namespace) -> int:
     # Pure offline checks — safe with no hardware connected.
     f2, f1, f0 = cc1101.freq_hz_to_regs(433_920_000)
@@ -742,6 +909,18 @@ def build_parser() -> argparse.ArgumentParser:
     ls.add_argument("--plain", action="store_true", help="One absolute path per line (for menu scripts)")
     ls.set_defaults(func=cmd_list)
 
+    sa = sub.add_parser("scan-all", help="Sweep ALL 3 CC1101 bands (300-348, 387-464, 779-928 MHz)")
+    sa.add_argument("--sweeps", type=int, default=2, help="Sweeps per update (default 2)")
+    sa.add_argument("--dwell-ms", type=float, default=1.5, help="Settle ms per step (default 1.5)")
+    sa.add_argument("--step-scale", type=float, default=1.0, help="Step multiplier (0.5 = 2x finer, default 1.0)")
+    sa.add_argument("--width", type=int, default=28)
+    sa.add_argument("--max-rows", type=int, default=None, help="Max rows per band (default 5 watch / 8 one-shot)")
+    sa.add_argument("--top", type=int, default=None, help="Top peaks across all bands (default 5 watch / 8 one-shot)")
+    sa.add_argument("--watch", action="store_true", help="Live cumulative watch across all 3 bands")
+    sa.add_argument("--rounds", type=int, default=0, help="Stop --watch after N rounds (0=forever)")
+    sa.add_argument("--csv", action="store_true")
+    sa.set_defaults(func=cmd_scan_all)
+
     az = sub.add_parser("analyze", help="Frequency Analyzer with automatic spur suppression")
     az.add_argument("--start", type=float, default=432.5, help="Start MHz (default 432.5)")
     az.add_argument("--stop", type=float, default=435.5, help="Stop MHz (default 435.5)")
@@ -769,6 +948,23 @@ def build_parser() -> argparse.ArgumentParser:
     wa.add_argument("--min-pulses", type=int, default=20)
     wa.add_argument("--out-of-band", action="store_true")
     wa.set_defaults(func=cmd_watch)
+
+    co = sub.add_parser("compose", help="Compose a custom OOK signal, preview waveform, save .sub, or send")
+    co.add_argument("--protocol", required=True, choices=list(protocols.COMPOSER_PROTOCOLS))
+    co.add_argument("--value", required=True, help="Hex code, 12-char PT2262 (0/1/F), binary bits, or signed us list")
+    co.add_argument("--freq", type=float, default=433.92, help="Frequency in MHz (default 433.92)")
+    co.add_argument("--preset", default="AM650", choices=["AM650", "AM270"])
+    co.add_argument("--te", type=int, default=None, help="Base pulse element TE in us (protocol default if omitted)")
+    co.add_argument("--sync-us", type=int, default=None, help="Trailing LOW sync gap in us")
+    co.add_argument("--save", default=None, help="Save Flipper RAW .sub to path")
+    co.add_argument("--save-princeton", default=None, help="Save Flipper Protocol: Princeton .sub (ev1527/pt2262)")
+    co.add_argument("--tx", action="store_true", help="Transmit composed signal (requires --confirm-tx)")
+    co.add_argument("--power", default="mid", choices=list(cc1101.TX_POWER_OOK_433.keys()))
+    co.add_argument("--repeats", type=int, default=6, help="TX repeats (1-20, default 6)")
+    co.add_argument("--repeat-gap-us", type=int, default=10_350, help="Gap between TX repeats (us)")
+    co.add_argument("--confirm-tx", action="store_true", help="Required flag confirming antenna & authorization")
+    co.add_argument("--out-of-band", action="store_true")
+    co.set_defaults(func=cmd_compose)
 
     sf = sub.add_parser("self-test", help="Run offline sanity checks")
     sf.set_defaults(func=cmd_self_test)

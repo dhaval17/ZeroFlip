@@ -277,3 +277,179 @@ def format_princeton_sub(
         f"Key: {key_hex}",
         f"TE: {int(round(te_us))}",
     ]) + "\n"
+
+
+# ── Custom signal encoders (for built-in composer) ───────────────────────────
+
+COMPOSER_PROTOCOLS = (
+    "ev1527",
+    "pt2262",
+    "ht12e",
+    "came12",
+    "came24",
+    "nice12",
+    "nice24",
+    "bits-pwm",
+    "bits-ook",
+    "bits-manchester",
+    "raw",
+)
+
+
+def _merge_same_sign(pulses: list[int]) -> list[int]:
+    out: list[int] = []
+    for p in pulses:
+        if p == 0:
+            continue
+        if out and ((p > 0) == (out[-1] > 0)):
+            out[-1] += p
+        else:
+            out.append(p)
+    return out
+
+
+def _parse_int_value(value: str, bit_len: int) -> int:
+    s = value.strip().replace("_", "").replace(" ", "").replace(":", "")
+    if s.lower().startswith("0b"):
+        num = int(s, 2)
+    elif s.lower().startswith("0x"):
+        num = int(s, 16)
+    elif all(c in "0123456789abcdefABCDEF" for c in s):
+        num = int(s, 16)
+    else:
+        raise ValueError(f"Invalid hex/binary value: '{value}'")
+    max_val = (1 << bit_len) - 1
+    if not (0 <= num <= max_val):
+        raise ValueError(f"Value 0x{num:X} exceeds {bit_len} bits (max 0x{max_val:X}).")
+    return num
+
+
+def _parse_bits(value: str) -> str:
+    bits = "".join(c for c in value if c not in " _-,\t")
+    if not bits or any(c not in "01" for c in bits):
+        raise ValueError(f"Expected binary string of 0s and 1s, got '{value}'.")
+    return bits
+
+
+def encode_hl_1to3(code: int, n_bits: int, te_us: int = 334, sync_low_us: int | None = None) -> list[int]:
+    """Encode `(HIGH, LOW)` 1:3 / 3:1 OOK frame (EV1527 / PT2262 / HT12E)."""
+    out: list[int] = []
+    for shift in range(n_bits - 1, -1, -1):
+        if (code >> shift) & 1:
+            out.extend([3 * te_us, -te_us])
+        else:
+            out.extend([te_us, -3 * te_us])
+    sync = sync_low_us if sync_low_us is not None else 31 * te_us
+    out.append(te_us)
+    if sync > 0:
+        out.append(-abs(sync))
+    return out
+
+
+def encode_lh_1to2(
+    code: int,
+    n_bits: int,
+    te_us: int = 320,
+    sync_low_us: int | None = None,
+) -> list[int]:
+    """Encode `(LOW, HIGH)` 1:2 / 2:1 OOK frame with pilot HIGH pulse (Came / Nice FLO)."""
+    out: list[int] = [te_us]
+    for shift in range(n_bits - 1, -1, -1):
+        if (code >> shift) & 1:
+            out.extend([-2 * te_us, te_us])
+        else:
+            out.extend([-te_us, 2 * te_us])
+    if sync_low_us and sync_low_us > 0:
+        out.append(-abs(sync_low_us))
+    return out
+
+
+def encode_pt2262_tristate(symbols: str, te_us: int = 334, sync_low_us: int | None = None) -> tuple[list[int], int]:
+    """Encode 12 PT2262 tri-state symbols (`0`, `1`, `F`/`f`) -> `(pulses, 24bit_code)`."""
+    clean = "".join(c for c in symbols.upper() if c not in " _-,\t")
+    if len(clean) != 12 or any(c not in "01F" for c in clean):
+        raise ValueError(f"PT2262 tri-state requires exactly 12 chars of 0/1/F (got '{symbols}').")
+    pair_map = {"0": 0b00, "1": 0b11, "F": 0b01}
+    code = 0
+    for ch in clean:
+        code = (code << 2) | pair_map[ch]
+    return (encode_hl_1to3(code, 24, te_us=te_us, sync_low_us=sync_low_us), code)
+
+
+def encode_raw_bits(bits_str: str, mode: str = "pwm", te_us: int = 350, sync_low_us: int | None = None) -> list[int]:
+    """Encode arbitrary binary string using `pwm`, `ook`, or `manchester`."""
+    bits = _parse_bits(bits_str)
+    out: list[int] = []
+    if mode == "pwm":
+        for ch in bits:
+            out.extend([3 * te_us, -te_us] if ch == "1" else [te_us, -3 * te_us])
+        out.append(te_us)
+    elif mode == "ook":
+        for ch in bits:
+            out.append(te_us if ch == "1" else -te_us)
+    elif mode == "manchester":
+        for ch in bits:
+            out.extend([te_us, -te_us] if ch == "0" else [-te_us, te_us])
+    else:
+        raise ValueError(f"Unknown bit mode '{mode}'.")
+    if sync_low_us and sync_low_us > 0:
+        out.append(-abs(sync_low_us))
+    return _merge_same_sign(out)
+
+
+def parse_raw_timings(spec: str) -> list[int]:
+    """Parse space/comma-separated signed microsecond durations (e.g. '350 -1050 1050 -350')."""
+    toks = [t for t in spec.replace(",", " ").split() if t]
+    if not toks:
+        raise ValueError("No raw timings provided.")
+    pulses = [int(t) for t in toks]
+    if any(p == 0 for p in pulses):
+        raise ValueError("Raw pulse durations must be non-zero.")
+    return pulses
+
+
+def encode_custom_signal(
+    protocol: str,
+    value: str,
+    *,
+    te_us: int | None = None,
+    sync_low_us: int | None = None,
+) -> tuple[list[int], int | None, int | None, str]:
+    """Return `(pulses_us, te_used, princeton_code_or_None, label)` for any composer protocol."""
+    key = protocol.lower()
+    if key == "ev1527":
+        te = te_us if te_us is not None else 334
+        code = _parse_int_value(value, 24)
+        return (encode_hl_1to3(code, 24, te_us=te, sync_low_us=sync_low_us), te, code, f"EV1527_0x{code:06X}")
+    if key == "pt2262":
+        te = te_us if te_us is not None else 334
+        pulses, code = encode_pt2262_tristate(value, te_us=te, sync_low_us=sync_low_us)
+        return (pulses, te, code, f"PT2262_0x{code:06X}")
+    if key == "ht12e":
+        te = te_us if te_us is not None else 350
+        code = _parse_int_value(value, 12)
+        return (encode_hl_1to3(code, 12, te_us=te, sync_low_us=sync_low_us), te, None, f"HT12E_0x{code:03X}")
+    if key == "came12":
+        te = te_us if te_us is not None else 320
+        code = _parse_int_value(value, 12)
+        return (encode_lh_1to2(code, 12, te_us=te, sync_low_us=sync_low_us), te, None, f"Came12_0x{code:03X}")
+    if key == "came24":
+        te = te_us if te_us is not None else 320
+        code = _parse_int_value(value, 24)
+        return (encode_lh_1to2(code, 24, te_us=te, sync_low_us=sync_low_us), te, None, f"Came24_0x{code:06X}")
+    if key == "nice12":
+        te = te_us if te_us is not None else 700
+        code = _parse_int_value(value, 12)
+        return (encode_lh_1to2(code, 12, te_us=te, sync_low_us=sync_low_us), te, None, f"Nice12_0x{code:03X}")
+    if key == "nice24":
+        te = te_us if te_us is not None else 700
+        code = _parse_int_value(value, 24)
+        return (encode_lh_1to2(code, 24, te_us=te, sync_low_us=sync_low_us), te, None, f"Nice24_0x{code:06X}")
+    if key in ("bits-pwm", "bits-ook", "bits-manchester"):
+        te = te_us if te_us is not None else 350
+        mode = key.split("-", 1)[1]
+        pulses = encode_raw_bits(value, mode=mode, te_us=te, sync_low_us=sync_low_us)
+        return (pulses, te, None, f"bits_{mode}")
+    if key == "raw":
+        return (parse_raw_timings(value), None, None, "raw_custom")
+    raise ValueError(f"Unsupported protocol '{protocol}'. Choices: {', '.join(COMPOSER_PROTOCOLS)}.")

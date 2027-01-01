@@ -43,10 +43,11 @@ Follow the silkscreen labels printed on your PCB (some revisions add extra
   tests via `IOCFG` (`0x2F`/`0x6F`), and `CLK_XOSC/192` oscillator activity.
 - **Calibrated RSSI meter** (`rssi`): live dBm bar meter on any frequency
   (`AM650`, `AM270`, `FM238`, `FM476`), plus `--csv`.
-- **Spectrum scanner** (`scan`): sweeps `430–438 MHz` (default `100 kHz` step)
-  or full E07 band (`--wide`, `387–464 MHz` @ `500 kHz`) with automatic low/high
-  VCO core selection (`FSCAL2 = 0x0A` below `420 MHz`, `0x2A` at/above
-  `420 MHz`), dynamic `CHANBW`, `--watch`, and `--csv`.
+- **Spectrum scanner** (`scan`, `scan-all`): sweeps `430–438 MHz` (default
+  `100 kHz` step), the full E07 band (`--wide`, `387–464 MHz` @ `500 kHz`), or
+  **all three CC1101 silicon bands** (`scan-all`: `300–348`, `387–464`, and
+  `779–928 MHz`, with top-10 ranked peaks) using automatic low/high VCO core
+  switching (`FSCAL2`), dynamic `CHANBW`, `--watch`, and `--csv`.
 - **Flipper Zero `.sub` RAW capture & inspector** (`rx-raw`, `inspect`, `list`):
   uses **`libgpiod` v2 kernel edge timestamps** (`Edge.BOTH` on `GDO0`) with
   RSSI squelch gating, glitch filtering, `5 ms` burst splitting (matches
@@ -63,6 +64,11 @@ Follow the silkscreen labels printed on your PCB (some revisions add extra
   clean `--burst N`) by keying `GDO0` in async TX mode with hybrid sleep/spin
   microsecond timing (`--confirm-tx` required, `--repeats 1..20`, power
   `low`/`mid`/`high`/`max`).
+- **Built-in signal composer** (`compose` / menu **12**): builds custom
+  `ev1527`, `pt2262` (tri-state `0/1/F`), `ht12e`, `came12`/`24`,
+  `nice12`/`24`, `bits-pwm`, `bits-ook`, `bits-manchester`, or `raw` timing
+  signals, previews the ASCII waveform, saves Flipper RAW or `Protocol:
+  Princeton` `.sub` files, and optionally transmits with `--confirm-tx`.
 
 ## Verified Hardware Results (Pi Zero 2 W Rev 1.0)
 
@@ -86,10 +92,12 @@ Follow the silkscreen labels printed on your PCB (some revisions add extra
 ./zeroflip_subghz.py rssi --freq 433.92 --watch
 ./zeroflip_subghz.py scan --start 430 --stop 438 --step 100 --sweeps 5
 ./zeroflip_subghz.py scan --wide --sweeps 2
+./zeroflip_subghz.py scan-all --sweeps 2
 ./zeroflip_subghz.py rx-raw --freq 433.92 --seconds 10 --squelch-dbm -75
 ./zeroflip_subghz.py inspect captures/433920khz_20270101-195437.sub --wave 1
 ./zeroflip_subghz.py analyze
 ./zeroflip_subghz.py watch
 ./zeroflip_subghz.py tx-raw captures/doorbell.sub --burst 1 --repeats 6 --power mid --confirm-tx
+./zeroflip_subghz.py compose --protocol ev1527 --value 0x123456 --save captures/custom.sub
 cd subghz && python3 -m unittest discover -s tests -v
 ```

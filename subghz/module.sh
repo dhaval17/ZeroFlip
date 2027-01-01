@@ -135,6 +135,22 @@ subghz_rx_prompt() {
   zf_pause
 }
 
+subghz_scan_all_prompt() {
+  local d="$ZF_ROOT/subghz" mode
+  echo
+  zf_info "Sweeps ALL 3 CC1101 hardware bands: 300-348, 387-464, 779-928 MHz."
+  zf_warn "Note: 300-348 & 779-928 MHz are attenuated on the 433 MHz-tuned E07-M1101D-SMA."
+  echo
+  mode="$(zf_ask "Mode [1=one-shot (2 sweeps), 2=live watch, default 1]:" "1")" || return 0
+  echo
+  if [[ $mode == 2 ]]; then
+    zf_run_until_interrupt python3 "$d/zeroflip_subghz.py" scan-all --sweeps 1 --watch
+  else
+    ( cd "$d" && python3 zeroflip_subghz.py scan-all --sweeps 2 ) || zf_err "Scan-all failed."
+  fi
+  zf_pause
+}
+
 subghz_analyzer_prompt() {
   local d="$ZF_ROOT/subghz" mode margin
   echo
@@ -159,6 +175,91 @@ subghz_watch_prompt() {
   zf_run_until_interrupt python3 "$d/zeroflip_subghz.py" watch \
     --freq "$freq" --preset "$preset" --margin-db "$margin"
   zf_pause
+}
+
+subghz_compose_prompt() {
+  local d="$ZF_ROOT/subghz" pnum proto val freq preset te act outname power reps
+  local -a te_arg=()
+  echo
+  cat <<'PROTOS'
+  Choose signal protocol:
+    1) ev1527          (24-bit hex, e.g. 0x0FBA61)
+    2) pt2262          (12 tri-state chars 0/1/F, e.g. 0011FF001100)
+    3) ht12e           (12-bit hex, e.g. 0xA5C)
+    4) came12          (12-bit hex, e.g. 0xABC)
+    5) came24          (24-bit hex, e.g. 0x123456)
+    6) nice12          (12-bit hex, e.g. 0x5A3)
+    7) nice24          (24-bit hex, e.g. 0x123456)
+    8) bits-pwm        (binary 0/1, 1:3/3:1 pulse width)
+    9) bits-ook        (binary 0/1, raw on/off NRZ)
+   10) bits-manchester (binary 0/1, Manchester)
+   11) raw             (signed us pairs, e.g. 350 -1050 1050 -350)
+PROTOS
+  echo
+  pnum="$(zf_ask "Protocol [1-11, default 1]:" "1")" || return 0
+  case "$pnum" in
+    1) proto="ev1527" ;;
+    2) proto="pt2262" ;;
+    3) proto="ht12e" ;;
+    4) proto="came12" ;;
+    5) proto="came24" ;;
+    6) proto="nice12" ;;
+    7) proto="nice24" ;;
+    8) proto="bits-pwm" ;;
+    9) proto="bits-ook" ;;
+    10) proto="bits-manchester" ;;
+    11) proto="raw" ;;
+    *) zf_err "Invalid protocol choice."; zf_pause; return 0 ;;
+  esac
+  val="$(zf_ask "Value / bits / timings:" "")" || return 0
+  freq="$(zf_ask "Frequency in MHz [387-464, default 433.92]:" "433.92")" || return 0
+  preset="$(zf_ask "Preset [AM650 / AM270, default AM650]:" "AM650")" || return 0
+  te="$(zf_ask "Base TE in us [blank = protocol default]:" "")" || true
+  [[ -n $te ]] && te_arg=(--te "$te")
+
+  echo
+  ( cd "$d" && python3 zeroflip_subghz.py compose \
+      --protocol "$proto" --value "$val" --freq "$freq" --preset "$preset" "${te_arg[@]}" ) || {
+    zf_err "Could not compose signal."
+    zf_pause
+    return 0
+  }
+
+  while true; do
+    echo
+    cat <<'CACT'
+  Actions:  s) Save RAW .sub   p) Save Princeton .sub (ev1527/pt2262)
+            t) Transmit now (antenna required)   b) Back
+CACT
+    read -rp "  compose> " act || return 0
+    case "$act" in
+      s | S)
+        outname="$(zf_ask "Filename (under captures/, e.g. custom.sub):" "custom_${proto}.sub")" || continue
+        [[ $outname == *.sub ]] || outname="$outname.sub"
+        ( cd "$d" && python3 zeroflip_subghz.py compose \
+            --protocol "$proto" --value "$val" --freq "$freq" --preset "$preset" "${te_arg[@]}" \
+            --save "$d/captures/$outname" ) | tail -n 2 || zf_err "Save failed."
+        ;;
+      p | P)
+        outname="$(zf_ask "Filename (under captures/, e.g. custom_key.sub):" "custom_key.sub")" || continue
+        [[ $outname == *.sub ]] || outname="$outname.sub"
+        ( cd "$d" && python3 zeroflip_subghz.py compose \
+            --protocol "$proto" --value "$val" --freq "$freq" --preset "$preset" "${te_arg[@]}" \
+            --save-princeton "$d/captures/$outname" ) | tail -n 2 || zf_err "Princeton save failed."
+        ;;
+      t | T)
+        zf_warn "Ensure the 433 MHz SMA antenna is screwed on and you own the target device."
+        power="$(zf_ask "Power [low / mid / high / max, default mid]:" "mid")" || continue
+        reps="$(zf_ask "Repeats [1-20, default 6]:" "6")" || continue
+        zf_confirm "Transmit composed $proto signal now?" || continue
+        ( cd "$d" && python3 zeroflip_subghz.py compose \
+            --protocol "$proto" --value "$val" --freq "$freq" --preset "$preset" "${te_arg[@]}" \
+            --tx --power "$power" --repeats "$reps" --confirm-tx ) | tail -n 2 || zf_err "TX failed."
+        ;;
+      "" | b | B | q | Q) return 0 ;;
+      *) ;;
+    esac
+  done
 }
 
 SUBGHZ_PICKED=""
@@ -317,7 +418,9 @@ subghz_menu() {
    9)  Replay saved .sub (bounded TX)  (antenna required)
   10)  Frequency Analyzer              (spur-suppressed discovery)
   11)  Watch & auto-save captures      (auto-squelch, Ctrl-C to stop)
-  12)  Run module unit tests
+  12)  Compose custom signal           (preview, save .sub, or send)
+  13)  Scan ALL CC1101 bands           (300-348, 387-464, 779-928 MHz)
+  14)  Run module unit tests
    b)  Back
 
 MENU
@@ -336,7 +439,9 @@ MENU
       9) subghz_tx_prompt ;;
       10) subghz_analyzer_prompt ;;
       11) subghz_watch_prompt ;;
-      12) echo; ( cd "$d" && python3 -m unittest discover -s tests ) ||
+      12) subghz_compose_prompt ;;
+      13) subghz_scan_all_prompt ;;
+      14) echo; ( cd "$d" && python3 -m unittest discover -s tests ) ||
            zf_err "Tests failed."; zf_pause ;;
       b | B | q | Q) return 0 ;;
       *) ;;
